@@ -172,6 +172,10 @@ function signToken(
     env.JWT_SECRET,
     {
       subject:   sub,
+      // Random per-token ID. Without it, two tokens for the same user signed
+      // in the same second are byte-identical, so their SHA-256 hashes collide
+      // on refresh_tokens_hash_unique (login → immediate refresh returned 500).
+      jwtid:     crypto.randomUUID(),
       expiresIn,
       issuer:    ISSUER,
       audience:  AUDIENCE,

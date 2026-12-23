@@ -47,7 +47,7 @@ const envSchema = z.object({
 
   PORT: z
     .string()
-    .default('4000')
+    .default('5000')
     .transform(Number)
     .pipe(z.number().min(1024).max(65535)),
 
@@ -155,7 +155,47 @@ const envSchema = z.object({
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace'])
     .default('info'),
-});
+
+  // ── CORS ──────────────────────────────────────────────────────────────────
+  // Comma-separated browser origins allowed to call the API with cookies,
+  // e.g. "http://localhost:3000,https://safepune.in". Exact origins only:
+  // scheme + host (+ port), no path or trailing slash (browsers send none).
+  CORS_ORIGINS: z
+    .string()
+    .default('http://localhost:3000')
+    .transform((value) => value.split(',').map((o) => o.trim()).filter(Boolean))
+    .pipe(
+      z.array(
+        z.string().regex(/^https?:\/\/[^/\s]+$/, {
+          message: 'each CORS_ORIGINS entry must be an origin like http://localhost:3000 (no path or trailing slash)',
+        }),
+      ).min(1, { message: 'CORS_ORIGINS must list at least one origin' }),
+    ),
+
+  // ── SMS (OTP delivery) ────────────────────────────────────────────────────
+  // console: print the message in the API terminal (development)
+  // sns:     send via AWS SNS (needs AWS_REGION and credentials)
+  // Defaults to console outside production and sns in production.
+  SMS_PROVIDER: z
+    .enum(['console', 'sns'])
+    .optional(),
+})
+  .superRefine((value, ctx) => {
+    if (value.NODE_ENV === 'production' && value.SMS_PROVIDER === 'console') {
+      ctx.addIssue({
+        code:    z.ZodIssueCode.custom,
+        path:    ['SMS_PROVIDER'],
+        message: 'SMS_PROVIDER=console would print OTPs to the logs; use sns in production',
+      });
+    }
+  })
+  .transform((value) => {
+    const smsProvider: SmsProvider =
+      value.SMS_PROVIDER ?? (value.NODE_ENV === 'production' ? 'sns' : 'console');
+    return { ...value, SMS_PROVIDER: smsProvider };
+  });
+
+export type SmsProvider = 'console' | 'sns';
 
 // ── Parse and export ──────────────────────────────────────────────────────────
 

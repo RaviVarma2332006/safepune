@@ -10,8 +10,8 @@
  *   2. cors          — Cross-origin resource sharing
  *   3. compression   — Gzip response compression
  *   4. pino-http     — Request/response logging
- *   5. express.json  — Parse JSON request bodies
- *   6. correlationId — Attach UUID to every request (req.correlationId)
+ *   5. correlationId — Attach UUID to every request (req.correlationId)
+ *   6. parsers       — express.json, urlencoded, cookie-parser (req.cookies)
  *   7. rateLimiter   — Global IP-based rate limiting
  *   8. routes        — All API route modules
  *   9. 404 handler   — Catch unmatched routes
@@ -28,19 +28,20 @@ import express, { Application, Request, Response, NextFunction } from 'express';
 import cors        from 'cors';
 import helmet      from 'helmet';
 import compression from 'compression';
+import cookieParser from 'cookie-parser';
 import { v4 as uuidv4 } from 'uuid';
 
 import { env } from '@/lib/env';
 import { httpLogger } from '@/lib/logger';
-import { correlationStore } from '@/lib/db';
+import { db, correlationStore } from '@/lib/db';
+import { redis } from '@/lib/redis';
 
 // ── Route imports ─────────────────────────────────────────────────────────────
 // Add each new route module here as features are built.
-// import { authRoutes }    from '@/routes/auth.routes';
-// import { mapsRoutes }    from '@/routes/maps.routes';
-// import { scoresRoutes }  from '@/routes/scores.routes';
-// import { reportsRoutes } from '@/routes/reports.routes';
-// import { sosRoutes }     from '@/routes/sos.routes';
+// maps / scores / reports / sos are NOT mounted yet — their modules are being
+// rewritten and must not be imported from here until they compile.
+import authRoutes  from '@/routes/auth.routes';
+import usersRoutes from '@/routes/users.routes';
 
 export function createApp(): Application {
   const app = express();
@@ -68,16 +69,16 @@ export function createApp(): Application {
   }));
 
   // ── 2. CORS ─────────────────────────────────────────────────────────────
-  const ALLOWED_ORIGINS = env.NODE_ENV === 'production'
-    ? ['https://safepune.in', 'https://www.safepune.in', 'https://admin.safepune.in']
-    : ['http://localhost:3000', 'http://localhost:3001'];
+  // Allowed browser origins come from env CORS_ORIGINS (comma separated).
+  const ALLOWED_ORIGINS = env.CORS_ORIGINS;
 
   app.use(cors({
     origin: (origin, callback) => {
       // Allow requests with no origin (mobile apps, curl, Postman)
       if (!origin) return callback(null, true);
       if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
-      return callback(new Error(`CORS: Origin ${origin} not allowed`), false);
+      // Not an error: omit the CORS headers so the browser blocks the read.
+      return callback(null, false);
     },
     credentials:     true,              // Allow cookies (JWT httpOnly cookie)
     methods:         ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -97,22 +98,17 @@ export function createApp(): Application {
   }));
 
   // ── 4. Request logging ──────────────────────────────────────────────────
-  //app.use(httpLogger);
+  app.use(httpLogger);
 
-  // ── 5. Body parsers ─────────────────────────────────────────────────────
-  app.use(express.json({
-    limit: '1mb',  // Prevent JSON bomb attacks
-  }));
-  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
-
-  // ── 6. Correlation ID middleware ────────────────────────────────────────
+  // ── 5. Correlation ID middleware ────────────────────────────────────────
   // Attaches a UUID to every request. Threads through DB and Redis logs.
+  // Runs BEFORE the body parsers so even a malformed-JSON 400 carries one.
   app.use((req: Request, res: Response, next: NextFunction) => {
     const correlationId =
       (req.headers['x-correlation-id'] as string) || uuidv4();
 
     // Make it available on the request object (for controller use)
-    (req as any).correlationId = correlationId;
+    req.correlationId = correlationId;
 
     // Make it available in AsyncLocalStorage (for DB/Redis logging)
     correlationStore.run({ correlationId }, () => {
@@ -123,23 +119,48 @@ export function createApp(): Application {
     });
   });
 
+  // ── 6. Body + cookie parsers ────────────────────────────────────────────
+  app.use(express.json({
+    limit: '1mb',  // Prevent JSON bomb attacks
+  }));
+  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+  // Populates req.cookies (access_token / refresh_token) — must run before routes.
+  app.use(cookieParser());
+
   // ── 7. Trust proxy (required when behind ALB/Nginx) ────────────────────
   if (env.NODE_ENV === 'production') {
     app.set('trust proxy', 1);
   }
 
   // ── 8. Health check (before rate limiter — must always be accessible) ───
-  app.get('/health', async (req: Request, res: Response) => {
-    const { db }    = await import('@/lib/db');
-    const { redis } = await import('@/lib/redis');
+  // Actively probes both dependencies; 503 if either is down.
+  app.get('/health', async (_req: Request, res: Response) => {
+    const probe = async (fn: () => Promise<unknown>) => {
+      const started = Date.now();
+      try {
+        await fn();
+        return { status: 'ok' as const, latency_ms: Date.now() - started };
+      } catch (err) {
+        return { status: 'error' as const, error: (err as Error).message };
+      }
+    };
 
-    res.json({
-      status:  'ok',
+    const [postgres, redisCheck] = await Promise.all([
+      probe(() => db.query('SELECT 1')),
+      probe(async () => {
+        const pong = await redis.client.ping();
+        if (pong !== 'PONG') throw new Error(`unexpected PING reply: ${pong}`);
+      }),
+    ]);
+
+    const healthy = postgres.status === 'ok' && redisCheck.status === 'ok';
+
+    res.status(healthy ? 200 : 503).json({
+      status:  healthy ? 'ok' : 'degraded',
       env:     env.NODE_ENV,
       version: process.env.npm_package_version ?? '1.0.0',
       uptime:  Math.round(process.uptime()),
-      db:      db.getPoolMetrics(),
-      redis:   redis.getStatus(),
+      checks:  { postgres, redis: redisCheck },
     });
   });
 
@@ -148,7 +169,8 @@ export function createApp(): Application {
   });
 
   // ── 9. API Routes ───────────────────────────────────────────────────────
-  // app.use('/api/v1/auth',    authRoutes);
+  app.use('/api/v1/auth',    authRoutes);
+  app.use('/api/v1/users',   usersRoutes);
   // app.use('/api/v1/maps',    mapsRoutes);
   // app.use('/api/v1/scores',  scoresRoutes);
   // app.use('/api/v1/reports', reportsRoutes);
@@ -161,15 +183,16 @@ export function createApp(): Application {
       error: {
         code:           'NOT_FOUND',
         message:        `Route ${req.method} ${req.path} does not exist`,
-        correlationId:  (req as any).correlationId,
+        correlationId:  req.correlationId,
       },
     });
   });
 
   // ── 11. Global error handler ────────────────────────────────────────────
   // Must have 4 parameters — Express identifies it as an error handler by arity
-  app.use((err: Error & { status?: number; code?: string }, req: Request, res: Response, _next: NextFunction) => {
-    const correlationId = (req as any).correlationId;
+  // `type` is set by body-parser, e.g. 'entity.parse.failed' for malformed JSON.
+  app.use((err: Error & { status?: number; code?: string; type?: string }, req: Request, res: Response, _next: NextFunction) => {
+    const correlationId = req.correlationId;
     const status        = err.status ?? 500;
     const isServerError = status >= 500;
 
@@ -184,7 +207,9 @@ export function createApp(): Application {
     res.status(status).json({
       success: false,
       error: {
-        code:           err.code ?? (isServerError ? 'SERVER_ERROR' : 'CLIENT_ERROR'),
+        code:           err.code
+          ?? (err.type === 'entity.parse.failed' ? 'INVALID_JSON' : undefined)
+          ?? (isServerError ? 'SERVER_ERROR' : 'CLIENT_ERROR'),
         message:        isServerError && env.NODE_ENV === 'production'
           ? 'An unexpected error occurred. Our team has been notified.'
           : err.message,

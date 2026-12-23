@@ -19,7 +19,7 @@
  *   writes `{ success: false, error: { code, message, correlationId } }`
  *   using exactly those fields. Controllers therefore do NOT need try/catch
  *   for domain errors — only validation errors (which aren't thrown, since
- *   422 with field-level detail is a normal response, not an exceptional one).
+ *   400 with field-level detail is a normal response, not an exceptional one).
  *
  * RESPONSE FIELD CONVENTIONS:
  *   Token envelope fields (access_token, refresh_token, token_type,
@@ -64,7 +64,7 @@ import {
 const TOKEN_TYPE = 'Bearer';
 
 /**
- * Write a 422 validation error in the standard SafePune envelope, with a
+ * Write a 400 validation error in the standard SafePune envelope, with a
  * per-field `fields` map derived from the ZodError's issues.
  *
  * @example
@@ -79,7 +79,7 @@ function sendValidationError(req: Request, res: Response, error: ZodError): void
     fields[path] = issue.message;
   }
 
-  res.status(422).json({
+  res.status(400).json({
     success: false,
     error: {
       code:          'VALIDATION_ERROR',
@@ -91,12 +91,12 @@ function sendValidationError(req: Request, res: Response, error: ZodError): void
 }
 
 /**
- * Write a 422 error for a single named issue without going through Zod —
+ * Write a 400 error for a single named issue without going through Zod —
  * used for the refresh-token-presence check, which is conditional on
  * cookie vs body and doesn't map cleanly to a single Zod schema.
  */
 function sendFieldError(req: Request, res: Response, field: string, message: string): void {
-  res.status(422).json({
+  res.status(400).json({
     success: false,
     error: {
       code:          'VALIDATION_ERROR',
@@ -294,7 +294,7 @@ export async function verifyOtp(req: Request, res: Response): Promise<void> {
  *   Both auth cookies are re-set with the newly rotated tokens.
  *
  * Errors:
- *   422 VALIDATION_ERROR  — no refresh token found in cookie or body
+ *   400 VALIDATION_ERROR  — no refresh token found in cookie or body
  *   401 INVALID_REFRESH   — token invalid/expired/already used (no matching row)
  *   401 TOKEN_REUSE       — token reuse detected; ALL sessions for the user
  *                           were revoked as a precaution (cookies are cleared)

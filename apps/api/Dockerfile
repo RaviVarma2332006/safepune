@@ -30,12 +30,12 @@
 # RUN:
 #   docker run \
 #     --env-file apps/api/.env.production \
-#     -p 4000:4000 \
+#     -p 5000:5000 \
 #     safepune-api:latest
 #
 # ENVIRONMENT VARIABLES REQUIRED AT RUNTIME (passed via --env-file or -e):
 #   NODE_ENV            production
-#   PORT                4000
+#   PORT                5000
 #   DATABASE_URL        postgres://user:pass@host:5432/safepune
 #   REDIS_URL           redis://host:6379
 #   JWT_SECRET          (min 32-char random string)
@@ -164,12 +164,12 @@ COPY --from=builder --chown=safepune:nodejs /repo/database/migrations ./migratio
 # These are defaults — ALWAYS override at runtime via --env-file or -e.
 # Hardcoding secrets here would be a critical security vulnerability.
 ENV NODE_ENV=production \
-    PORT=4000 \
+    PORT=5000 \
     # Tell Node.js to listen on all interfaces inside the container
     HOST=0.0.0.0
 
 # Expose the port the Express server listens on
-EXPOSE 4000
+EXPOSE 5000
 
 # ── Build labels (OCI image spec) ─────────────────────────────────────────────
 

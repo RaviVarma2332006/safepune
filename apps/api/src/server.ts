@@ -31,7 +31,7 @@ import { env } from '@/lib/env';
 // ── Remaining imports ─────────────────────────────────────────────────────────
 import http from 'http';
 import { db }     from '@/lib/db';
-// import { redis }  from '@/lib/redis'; // Bypassed for local development
+import { redis }  from '@/lib/redis';
 import { createApp } from '@/app';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -47,17 +47,15 @@ async function start(): Promise<void> {
   try {
     await db.checkConnection();
   } catch (err) {
-    console.error('Failed to connect to PostgreSQL — cannot start:', err);
-    process.exit(1);
+    failStartup('PostgreSQL', env.DATABASE_URL, err, 'docker compose up -d db   (then: npm run db:reset)');
   }
-  
+
   // ── Step 2: Verify Redis is reachable ───────────────────────────────────
-  // try {
-  //   await redis.checkConnection();
-  // } catch (err) {
-  //   console.error('Failed to connect to Redis – cannot start:', err);
-  //   process.exit(1);
-  // }
+  try {
+    await redis.checkConnection();
+  } catch (err) {
+    failStartup('Redis', env.REDIS_URL, err, 'docker compose up -d redis');
+  }
 
   // ── Step 3: Create the Express application ──────────────────────────────
   const app = createApp();
@@ -96,6 +94,42 @@ async function start(): Promise<void> {
   });
 }
 
+// ── Startup failure ───────────────────────────────────────────────────────────
+
+/** host:port of a connection URL — never the user or password. */
+function describeTarget(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.hostname}:${parsed.port || '(default port)'}`;
+  } catch {
+    return '(unparseable URL)';
+  }
+}
+
+/**
+ * Readable one-line reason. Node reports a refused "localhost" connect as an
+ * AggregateError (one error per IPv6/IPv4 attempt) with an empty message, so
+ * dig out the socket error codes instead.
+ */
+function describeError(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const inner = err instanceof AggregateError ? err.errors : [err];
+  const codes = inner
+    .map((e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code)
+    .filter((c): c is string => Boolean(c));
+  const unique = [...new Set(codes)];
+  const message = err.message || (inner[0] instanceof Error ? inner[0].message : '') || err.name;
+  return unique.length > 0 ? `${unique.join(', ')} — ${message}` : message;
+}
+
+function failStartup(service: string, url: string, err: unknown, hint: string): never {
+  const reason = describeError(err);
+  console.error(`\n❌  SafePune API cannot start: ${service} is unreachable at ${describeTarget(url)}`);
+  console.error(`   Reason: ${reason}`);
+  console.error(`   Fix:    ${hint}\n`);
+  process.exit(1);
+}
+
 // ── Graceful shutdown handler ─────────────────────────────────────────────────
 
 function createShutdownHandler(server: http.Server) {
@@ -122,7 +156,7 @@ function createShutdownHandler(server: http.Server) {
       console.log('HTTP server closed — no new connections accepted');
 
       // Step B: Close Redis connection
-      // await redis.closeConnection(); // Bypassed for local development
+      await redis.closeConnection();
 
       // Step C: Close PostgreSQL pool
       await db.closePool();

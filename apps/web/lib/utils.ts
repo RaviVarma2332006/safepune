@@ -788,7 +788,7 @@ export function safeJsonStringify(
  *
  * @example
  * buildApiUrl('/scores', { location_id: 'abc-123', hour: 14 })
- * // 'http://localhost:4000/api/v1/scores?location_id=abc-123&hour=14'
+ * // 'http://localhost:5000/api/v1/scores?location_id=abc-123&hour=14'
  */
 export function buildApiUrl(
   path:   string,
@@ -798,7 +798,7 @@ export function buildApiUrl(
     typeof process !== 'undefined'
       ? process.env.NEXT_PUBLIC_API_URL
       : undefined
-  ) ?? 'http://localhost:4000/api';
+  ) ?? 'http://localhost:5000/api';
 
   const url = new URL(`${base}/v1${path}`);
 

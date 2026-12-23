@@ -75,7 +75,7 @@ const MIN_PING_INTERVAL_MS = 5_000;
 const MAX_TRAIL_LENGTH = 500;
 
 /** Socket.io server URL. Points at the Express API, not the Next.js app. */
-const SOCKET_URL = process.env.NEXT_PUBLIC_API_URL?.replace('/api', '') ?? 'http://localhost:4000';
+const SOCKET_URL = process.env.NEXT_PUBLIC_API_URL?.replace('/api', '') ?? 'http://localhost:5000';
 
 /** How long to wait for a geolocation fix before giving up (ms). */
 const GEO_TIMEOUT_MS = 10_000;

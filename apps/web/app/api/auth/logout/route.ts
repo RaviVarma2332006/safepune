@@ -43,7 +43,7 @@ import { NextRequest, NextResponse } from 'next/server';
 // ─────────────────────────────────────────────────────────────────────────────
 
 const IS_PRODUCTION  = process.env.NODE_ENV === 'production';
-const API_URL        = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api';
+const API_URL        = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5000/api';
 const ACCESS_COOKIE  = 'access_token';
 const REFRESH_COOKIE = 'refresh_token';
 
