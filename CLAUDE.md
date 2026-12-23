@@ -1,0 +1,33 @@
+# SafePune — rules for working in this repo
+
+Monorepo: npm workspaces + turbo. `apps/api` (Express + TypeScript, PostgreSQL/PostGIS, Redis), `apps/web` (Next.js 14 App Router), `algorithm/` (safety score), `database/` (SQL migrations + seeds).
+
+## Environment
+- Windows (Git Bash / PowerShell). Always quote paths containing `(auth)` or `[id]`, e.g. `"apps/web/app/(auth)/location/[id]/page.tsx"`.
+- Restart dev servers after any `.env` / `.env.local` change (`NEXT_PUBLIC_*` values are inlined at build time).
+- Env files are git-ignored. Variable names are documented in `apps/api/.env.example` and `apps/web/.env.example`; keep them in step with `apps/api/src/lib/env.ts` and the `process.env.*` reads in `apps/web`.
+
+## Google Maps
+- Exactly one script loader: the one in `apps/web/components/map/MapCanvas.tsx`. Don't add another loader, `<Script>` tag or loader library.
+- Don't use `loading=async` in the script URL.
+- `apps/web/app/(auth)/layout.tsx` renders page children INSIDE `<MapCanvas>` so `useMapContext()` works in pages. Keep it that way.
+- `google.maps.visualization.HeatmapLayer` was removed by Google in May 2026. Never use it.
+- The legacy Directions and Places APIs can't be enabled on new Google Cloud projects. Use the Routes API and the Geocoding API, called server-side from `apps/api`.
+
+## API (`apps/api`)
+- Response envelope: success → `{ success: true, data }`; error → `{ success: false, error: { code, message } }`.
+- Validate every request with Zod at the boundary (controller/schema), before it reaches a service.
+- Repository pattern: SQL lives only in `src/repositories/*`; services call repositories.
+- Every incoming coordinate gets a Pune bounds check (lat 18.43–18.63, lng 73.73–73.99).
+- No logic in route files: routes only wire middleware (auth, rate limit) to controllers.
+
+## Code quality
+- Never add compiler flags or config (`ignoreBuildErrors`, `skipLibCheck` changes, `// @ts-ignore`, loosening `strict`) just to silence errors. Fix the cause.
+- Never use `any` without a comment on that line explaining why.
+
+## Definition of done (every task)
+1. `npx tsc --noEmit` is clean for the files touched.
+2. The dev server compiles.
+3. One real runtime check (curl or browser) with its output shown.
+4. Show `git diff --stat` before committing; don't edit unrelated files.
+5. Commit.

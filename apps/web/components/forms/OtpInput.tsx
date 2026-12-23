@@ -246,5 +246,3 @@ export default function OtpInput({
     </div>
   );
 }
-ENDTSX
-echo "OtpInput done — $(wc -l < "/mnt/user-data/outputs/safepune-nextjs/components/forms/OtpInput.tsx") lines"
