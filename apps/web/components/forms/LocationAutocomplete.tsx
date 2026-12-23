@@ -3,38 +3,16 @@
  * ==================================
  * FILE: apps/web/components/forms/LocationAutocomplete.tsx
  *
- * A reusable location search input backed by the Google Places Autocomplete
- * API, restricted to the Pune city bounding box. Used by the route planner
- * (origin/destination), the search page, and the report page's location field.
+ * A reusable location search input backed by the SafePune API
+ * (GET /maps/search: seeded areas + OpenStreetMap, server-side; no Google
+ * key). Used by the route planner (origin/destination) and the report
+ * page's location field.
  *
- * DESIGN DECISIONS:
- *
- *   Places API loaded via the shared loader — uses loadGoogleMaps() from
- *   lib/googleMaps.js so the script is only fetched once across the whole
- *   app, regardless of how many LocationAutocomplete instances are mounted.
- *
- *   AutocompleteService (not the <Autocomplete> widget) — Google's legacy
- *   widget injects its own unstyled dropdown into the DOM that cannot be
- *   restyled with Tailwind. This component uses the lower-level
- *   AutocompleteService + PlacesService API and renders its own dropdown,
- *   giving full control over the civic-dark visual style.
- *
- *   Debounced predictions — input changes are debounced 300ms before
- *   calling the Places API, reducing API costs and avoiding a flickering
- *   dropdown while the user is still typing.
- *
- *   Pune bounding box bias — predictions are biased (not strictly
- *   restricted) to the Pune city limits via locationBias, so a search for
- *   a landmark just outside the strict boundary still surfaces results,
- *   while results are heavily weighted toward Pune.
- *
- *   Keyboard navigation — Up/Down arrows move the highlighted suggestion,
- *   Enter selects it, Escape closes the dropdown. Matches native combobox
- *   ARIA patterns for accessibility.
- *
- *   Resolved place details — once a prediction is selected, a second call
- *   to PlacesService.getDetails() resolves the lat/lng, which most
- *   predictions do not include directly.
+ *   - 350 ms debounce, minimum 2 characters, stale requests aborted
+ *     (hooks/usePlaceSearch.ts).
+ *   - Results include coordinates, so a pick resolves immediately.
+ *   - Keyboard navigation: Up/Down, Enter selects, Escape closes
+ *     (native combobox ARIA pattern).
  *
  * USAGE:
  *   <LocationAutocomplete
@@ -56,7 +34,9 @@ import {
   useCallback,
   type KeyboardEvent,
 } from 'react';
-import { loadGoogleMaps, PUNE_CENTER, PUNE_BOUNDS } from '@/lib/googleMaps';
+
+import { usePlaceSearch } from '@/hooks/usePlaceSearch';
+import { describeMapsError, type PlaceResult } from '@/lib/maps-api';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — TYPES
@@ -87,27 +67,6 @@ interface LocationAutocompleteProps {
   autoFocus?:   boolean;
 }
 
-interface Prediction {
-  placeId:          string;
-  mainText:         string;
-  secondaryText:    string;
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 2 — DEBOUNCE HOOK (local, to avoid a separate import)
-// ─────────────────────────────────────────────────────────────────────────────
-
-function useDebouncedValue<T>(value: T, delayMs: number): T {
-  const [debounced, setDebounced] = useState(value);
-
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), delayMs);
-    return () => clearTimeout(t);
-  }, [value, delayMs]);
-
-  return debounced;
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 3 — COMPONENT
 // ─────────────────────────────────────────────────────────────────────────────
@@ -123,137 +82,30 @@ export default function LocationAutocomplete({
   disabled = false,
   autoFocus = false,
 }: LocationAutocompleteProps) {
-  const [predictions,   setPredictions]   = useState<Prediction[]>([]);
-  const [isOpen,        setIsOpen]        = useState(false);
+  const [isOpen,         setIsOpen]         = useState(false);
   const [highlightedIdx, setHighlightedIdx] = useState(-1);
-  const [isLoading,     setIsLoading]     = useState(false);
-  const [isResolving,   setIsResolving]   = useState(false);
-  const [googleReady,   setGoogleReady]   = useState(false);
+  const [isResolving,    setIsResolving]    = useState(false);
+  /** Text put in the box by a pick: don't reopen the list for it. */
+  const [picked,         setPicked]         = useState<string | null>(null);
 
-  const inputRef           = useRef<HTMLInputElement>(null);
-  const containerRef       = useRef<HTMLDivElement>(null);
-  const autocompleteSvcRef = useRef<google.maps.places.AutocompleteService | null>(null);
-  const placesSvcRef       = useRef<google.maps.places.PlacesService | null>(null);
-  const sessionTokenRef    = useRef<google.maps.places.AutocompleteSessionToken | null>(null);
+  const inputRef     = useRef<HTMLInputElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
 
-  const debouncedValue = useDebouncedValue(value, 300);
+  const search      = usePlaceSearch(value);
+  const predictions = search.results;
+  const isLoading   = search.status === 'searching';
 
-  // ── Load Google Maps + Places library once ────────────────────────────────
   useEffect(() => {
-    let cancelled = false;
+    setIsOpen(search.status !== 'idle' && value !== picked);
+    setHighlightedIdx(-1);
+  }, [search.status, search.query]); // eslint-disable-line react-hooks/exhaustive-deps
 
-    loadGoogleMaps()
-      .then((g) => {
-        if (cancelled) return;
-        autocompleteSvcRef.current = new g.maps.places.AutocompleteService();
-        // PlacesService requires a DOM node or map — a detached div works fine
-        // for getDetails() calls, which is all we use it for.
-        placesSvcRef.current = new g.maps.places.PlacesService(
-          document.createElement('div'),
-        );
-        sessionTokenRef.current = new g.maps.places.AutocompleteSessionToken();
-        setGoogleReady(true);
-      })
-      .catch((err) => {
-        console.error('[LocationAutocomplete] Failed to load Google Maps:', err);
-      });
-
-    return () => { cancelled = true; };
-  }, []);
-
-  // ── Fetch predictions when the debounced value changes ───────────────────
-  useEffect(() => {
-    if (!googleReady || !autocompleteSvcRef.current) return;
-
-    const query = debouncedValue.trim();
-
-    if (query.length < 2) {
-      setPredictions([]);
-      setIsOpen(false);
-      return;
-    }
-
-    setIsLoading(true);
-
-    autocompleteSvcRef.current.getPlacePredictions(
-      {
-        input:         query,
-        sessionToken:  sessionTokenRef.current ?? undefined,
-        locationBias: {
-          // Bias toward the Pune bounding box rather than strictly
-          // restricting — lets edge-of-city landmarks still appear.
-          north: PUNE_BOUNDS.north,
-          south: PUNE_BOUNDS.south,
-          east:  PUNE_BOUNDS.east,
-          west:  PUNE_BOUNDS.west,
-        } as google.maps.LatLngBoundsLiteral,
-        componentRestrictions: { country: 'in' },
-      },
-      (results, status) => {
-        setIsLoading(false);
-
-        if (status !== google.maps.places.PlacesServiceStatus.OK || !results) {
-          setPredictions([]);
-          setIsOpen(false);
-          return;
-        }
-
-        const mapped: Prediction[] = results.map((r) => ({
-          placeId:       r.place_id,
-          mainText:      r.structured_formatting?.main_text ?? r.description,
-          secondaryText: r.structured_formatting?.secondary_text ?? '',
-        }));
-
-        setPredictions(mapped);
-        setIsOpen(mapped.length > 0);
-        setHighlightedIdx(-1);
-      },
-    );
-  }, [debouncedValue, googleReady]);
-
-  // ── Resolve full place details (lat/lng) on selection ─────────────────────
-  const resolveAndSelect = useCallback((prediction: Prediction) => {
-    if (!placesSvcRef.current) return;
-
-    setIsResolving(true);
+  // ── Select a result (it already carries coordinates) ──────────────────────
+  const resolveAndSelect = useCallback((p: PlaceResult) => {
     setIsOpen(false);
-
-    placesSvcRef.current.getDetails(
-      {
-        placeId:      prediction.placeId,
-        sessionToken: sessionTokenRef.current ?? undefined,
-        fields:       ['geometry', 'name', 'formatted_address'],
-      },
-      (place, status) => {
-        setIsResolving(false);
-
-        if (
-          status !== google.maps.places.PlacesServiceStatus.OK ||
-          !place?.geometry?.location
-        ) {
-          console.warn('[LocationAutocomplete] Failed to resolve place details');
-          return;
-        }
-
-        const resolved: ResolvedPlace = {
-          placeId: prediction.placeId,
-          name:    place.name ?? prediction.mainText,
-          address: place.formatted_address ?? prediction.secondaryText,
-          lat:     place.geometry.location.lat(),
-          lng:     place.geometry.location.lng(),
-        };
-
-        // Update the input text to the resolved name
-        onChange(resolved.name);
-        onSelect?.(resolved);
-
-        // Start a fresh session token for the next search (Google billing
-        // requirement — one token per autocomplete "session")
-        if (typeof google !== 'undefined') {
-          sessionTokenRef.current = new google.maps.places.AutocompleteSessionToken();
-        }
-      },
-    );
+    setPicked(p.name);
+    onChange(p.name);
+    onSelect?.({ placeId: p.placeId, name: p.name, address: p.secondaryText, lat: p.lat, lng: p.lng });
   }, [onChange, onSelect]);
 
   // ── Keyboard navigation ────────────────────────────────────────────────────
@@ -303,6 +155,7 @@ export default function LocationAutocomplete({
           lat:     pos.coords.latitude,
           lng:     pos.coords.longitude,
         };
+        setPicked('Current location');
         onChange('Current location');
         onSelect?.(resolved);
         setIsOpen(false);
@@ -364,7 +217,7 @@ export default function LocationAutocomplete({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
-          onFocus={() => predictions.length > 0 && setIsOpen(true)}
+          onFocus={() => { if (search.status !== 'idle' && value !== picked) setIsOpen(true); }}
           placeholder={placeholder}
           disabled={disabled}
           autoFocus={autoFocus}
@@ -387,7 +240,7 @@ export default function LocationAutocomplete({
         {value && !isLoading && !isResolving && (
           <button
             type="button"
-            onClick={() => { onChange(''); setPredictions([]); setIsOpen(false); }}
+            onClick={() => { onChange(''); setIsOpen(false); }}
             aria-label="Clear search"
             className="text-gray-600 hover:text-gray-400 transition-colors flex-shrink-0"
           >
@@ -406,6 +259,7 @@ export default function LocationAutocomplete({
           id={listboxId}
           role="listbox"
           aria-label="Location suggestions"
+          aria-busy={isLoading}
           className="absolute left-0 right-0 top-full mt-1.5 z-50
             bg-[#161B25] border border-white/10 rounded-xl shadow-2xl
             overflow-hidden max-h-72 overflow-y-auto"
@@ -460,7 +314,7 @@ export default function LocationAutocomplete({
                   </svg>
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm text-gray-200 truncate">{p.mainText}</p>
+                  <p className="text-sm text-gray-200 truncate">{p.name}</p>
                   {p.secondaryText && (
                     <p className="text-xs text-gray-600 truncate">{p.secondaryText}</p>
                   )}
@@ -469,10 +323,21 @@ export default function LocationAutocomplete({
             </li>
           ))}
 
+          {isLoading && predictions.length === 0 && (
+            <li role="none" className="px-3 py-3 text-xs text-gray-500" aria-live="polite">Searching…</li>
+          )}
+
           {/* No results */}
-          {predictions.length === 0 && !isLoading && (
-            <li className="px-3 py-4 text-center">
-              <p className="text-xs text-gray-600">No locations found</p>
+          {search.status === 'done' && predictions.length === 0 && (
+            <li role="none" className="px-3 py-4 text-center">
+              <p className="text-xs text-gray-600">No locations found in Pune</p>
+            </li>
+          )}
+
+          {search.status === 'error' && (
+            <li role="none" className="px-3 py-3 text-center text-xs text-red-300/90" aria-live="assertive">
+              {describeMapsError(search.error, 'search')}{' '}
+              <button type="button" onClick={search.retry} className="underline text-gray-300">Retry</button>
             </li>
           )}
         </ul>

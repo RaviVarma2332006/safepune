@@ -159,13 +159,54 @@ export function isAbortError(err: unknown): boolean {
   return axios.isCancel(err) || (err instanceof Error && err.name === 'CanceledError');
 }
 
-/** A user-facing message for a failed maps/scores request. */
-export function describeMapsError(err: unknown): string {
+/** A user-facing message for a failed maps/scores/search request. */
+export function describeMapsError(err: unknown, context: 'score' | 'search' = 'score'): string {
   if (isApiError(err, 'OUT_OF_BOUNDS')) {
     return 'This point is outside Pune. SafePune only scores locations inside the city.';
   }
+  if (isApiError(err, 'RATE_LIMITED')) {
+    return 'Too many requests. Please wait a moment and try again.';
+  }
   if (axios.isAxiosError(err) && !err.response) {
-    return 'Can’t reach the SafePune server, so no score is available right now.';
+    return context === 'search'
+      ? 'Can’t reach the SafePune server, so search is unavailable right now.'
+      : 'Can’t reach the SafePune server, so no score is available right now.';
   }
   return getApiErrorMessage(err);
+}
+
+// ── Place search / reverse geocoding (server-side, OpenStreetMap) ─────────────
+
+export interface PlaceResult {
+  /** "sp:<uuid>" for seeded locations, "osm:N|W|R<id>" for OpenStreetMap places. */
+  placeId:       string;
+  name:          string;
+  secondaryText: string;
+  lat:           number;
+  lng:           number;
+  source:        'safepune' | 'photon' | 'nominatim';
+  locationId?:   string;
+}
+
+export interface PlaceSearchResponse {
+  query:    string;
+  count:    number;
+  provider: 'photon' | 'nominatim' | 'none';
+  results:  PlaceResult[];
+}
+
+export interface ReverseGeocodeResponse {
+  lat:           number;
+  lng:           number;
+  name:          string | null;
+  secondaryText: string | null;
+  source:        'safepune' | 'photon' | 'nominatim' | null;
+}
+
+export function searchPlaces(q: string, signal?: AbortSignal, limit = 8): Promise<PlaceSearchResponse> {
+  return apiGet<PlaceSearchResponse>('/maps/search', { q, limit }, { signal });
+}
+
+export function reverseGeocode(lat: number, lng: number, signal?: AbortSignal): Promise<ReverseGeocodeResponse> {
+  return apiGet<ReverseGeocodeResponse>('/maps/reverse', { lat: c6(lat), lng: c6(lng) }, { signal });
 }

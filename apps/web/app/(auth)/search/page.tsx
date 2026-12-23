@@ -2,10 +2,12 @@
  * SafePune — Search Page (fully working)
  * FILE: apps/web/app/(auth)/search/page.tsx
  *
- * Full-screen search with Google Places autocomplete.
+ * Full-screen search backed by the SafePune API (GET /maps/search: seeded
+ * areas + OpenStreetMap, server-side; no Google key).
  * - Auto-focuses the input on mount
- * - Shows live predictions as user types
- * - Selecting a result navigates to /dashboard with lat/lng
+ * - 350 ms debounce, ≥ 2 characters, stale requests aborted (usePlaceSearch)
+ * - Each visible result lazily shows its real safety score (GET /scores)
+ * - Selecting a result navigates to /dashboard?lat&lng&locationName
  *   so the map pans to the location and drops a pin
  */
 
@@ -24,64 +26,38 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 
 import { isApiError } from '@/lib/api-client';
-import { fetchPointScore, type PointScore } from '@/lib/maps-api';
+import { usePlaceSearch } from '@/hooks/usePlaceSearch';
+import {
+  describeMapsError,
+  fetchPointScore,
+  type PlaceResult,
+  type PointScore,
+} from '@/lib/maps-api';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TYPES
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface Prediction {
-  placeId:       string;
-  mainText:      string;
-  secondaryText: string;
-}
+/** What a result row / recent search needs. Results already carry coordinates. */
+type Prediction = Pick<PlaceResult, 'placeId' | 'name' | 'secondaryText' | 'lat' | 'lng'>;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────────────────────────────────────────
-
-const PUNE_BOUNDS = {
-  north: 18.63, south: 18.43,
-  east:  73.99, west:  73.73,
-};
-
-/**
- * Place id → coordinates. Geocoding API first (CLAUDE.md); if the project
- * has it disabled (REQUEST_DENIED), fall back to a geometry-only Places
- * details lookup — the same legacy Places API this page already uses.
- */
-function geocodePlaceId(placeId: string): Promise<{ lat: number; lng: number }> {
-  return new Promise((resolve, reject) => {
-    new google.maps.Geocoder().geocode({ placeId }, (results, status) => {
-      const loc = results?.[0]?.geometry?.location;
-      if (status === 'OK' && loc) return resolve({ lat: loc.lat(), lng: loc.lng() });
-      if (status !== 'REQUEST_DENIED') return reject(new Error(`Geocoding failed: ${status}`));
-
-      new google.maps.places.PlacesService(document.createElement('div')).getDetails(
-        { placeId, fields: ['geometry'] },
-        (place, pStatus) => {
-          const pl = place?.geometry?.location;
-          if (pStatus === google.maps.places.PlacesServiceStatus.OK && pl) resolve({ lat: pl.lat(), lng: pl.lng() });
-          else reject(new Error(`Place lookup failed: ${pStatus}`));
-        },
-      );
-    });
-  });
-}
 
 type PlaceScore =
   | { kind: 'score'; score: PointScore }
   | { kind: 'outside' };
 
 /**
- * Real score for an autocomplete result, fetched only once the row is
- * visible. Cached per place id (React Query, 10 min).
+ * Real score for a search result, fetched only once the row is visible.
+ * Cached per place id (React Query, 10 min).
  */
-function usePlaceScore(placeId: string, visible: boolean) {
+function usePlaceScore(p: Prediction, visible: boolean) {
   return useQuery({
-    queryKey: ['place-score', placeId],
+    queryKey: ['place-score', p.placeId],
     queryFn:  async ({ signal }): Promise<PlaceScore> => {
-      const { lat, lng } = await geocodePlaceId(placeId);
+      const { lat, lng } = p;
       try {
         return { kind: 'score', score: await fetchPointScore(lat, lng, signal) };
       } catch (err) {
@@ -109,60 +85,30 @@ function useSeen<T extends Element>(): [React.RefObject<T>, boolean] {
   return [ref, seen];
 }
 
-function useDebounce<T>(value: T, delay: number): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), delay);
-    return () => clearTimeout(t);
-  }, [value, delay]);
-  return debounced;
-}
-
-// Wait for Google Maps to be loaded by MapCanvas
-function waitForGoogle(): Promise<typeof window.google> {
-  return new Promise((resolve, reject) => {
-    if (
-      typeof window !== 'undefined' &&
-      typeof window.google !== 'undefined' &&
-      window.google.maps?.places
-    ) {
-      resolve(window.google);
-      return;
-    }
-    let attempts = 0;
-    const interval = setInterval(() => {
-      attempts++;
-      if (
-        typeof window.google !== 'undefined' &&
-        window.google.maps?.places
-      ) {
-        clearInterval(interval);
-        resolve(window.google);
-      }
-      if (attempts > 150) {
-        clearInterval(interval);
-        reject(new Error('Google Maps not available'));
-      }
-    }, 100);
-  });
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // RECENT SEARCHES (localStorage)
 // ─────────────────────────────────────────────────────────────────────────────
 
-const RECENT_KEY = 'safepune_recent_searches';
+// v2 entries carry coordinates. v1 entries held Google place ids with no
+// coordinates and can't be resolved without Google, so they are ignored.
+const RECENT_KEY = 'safepune_recent_searches_v2';
 const MAX_RECENT = 5;
 
 function getRecentSearches(): Prediction[] {
   try {
     const raw = localStorage.getItem(RECENT_KEY);
-    return raw ? JSON.parse(raw) : [];
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list)
+      ? list.filter((r): r is Prediction =>
+          typeof r?.placeId === 'string' && typeof r?.name === 'string' &&
+          typeof r?.lat === 'number' && typeof r?.lng === 'number')
+      : [];
   } catch { return []; }
 }
 
-function saveRecentSearch(p: Prediction) {
+function saveRecentSearch(full: Prediction) {
   try {
+    const p: Prediction = { placeId: full.placeId, name: full.name, secondaryText: full.secondaryText, lat: full.lat, lng: full.lng };
     const existing = getRecentSearches().filter((r) => r.placeId !== p.placeId);
     const updated  = [p, ...existing].slice(0, MAX_RECENT);
     localStorage.setItem(RECENT_KEY, JSON.stringify(updated));
@@ -204,7 +150,7 @@ function PredictionRow({
   p: Prediction; highlighted: boolean; onSelect: () => void; onHover: () => void;
 }) {
   const [ref, seen] = useSeen<HTMLButtonElement>();
-  const q = usePlaceScore(p.placeId, seen);
+  const q = usePlaceScore(p, seen);
   const result = q.data;
   const score  = result?.kind === 'score' ? result.score : null;
 
@@ -245,7 +191,7 @@ function PredictionRow({
 
       {/* Labels */}
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-gray-100 truncate">{p.mainText}</p>
+        <p className="text-sm font-medium text-gray-100 truncate">{p.name}</p>
         {p.secondaryText && (
           <p className="text-xs text-gray-500 truncate mt-0.5">{p.secondaryText}</p>
         )}
@@ -281,19 +227,15 @@ function SearchPageContent() {
   const initialQuery = searchParams.get('q') ?? '';
 
   const [query,          setQuery]          = useState(initialQuery);
-  const [predictions,    setPredictions]    = useState<Prediction[]>([]);
   const [highlightedIdx, setHighlightedIdx] = useState(-1);
-  const [isLoading,      setIsLoading]      = useState(false);
-  const [isResolving,    setIsResolving]    = useState(false);
-  const [googleReady,    setGoogleReady]    = useState(false);
   const [recentSearches, setRecentSearches] = useState<Prediction[]>([]);
+  const [isLocating,     setIsLocating]     = useState(false);
 
-  const inputRef     = useRef<HTMLInputElement>(null);
-  const acSvcRef     = useRef<google.maps.places.AutocompleteService | null>(null);
-  const placesSvcRef = useRef<google.maps.places.PlacesService | null>(null);
-  const tokenRef     = useRef<google.maps.places.AutocompleteSessionToken | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  const debouncedQuery = useDebounce(query, 280);
+  const search      = usePlaceSearch(query);
+  const predictions = search.results;
+  const isLoading   = search.status === 'searching';
 
   // ── Load recent searches ──────────────────────────────────────────────────
   useEffect(() => {
@@ -305,110 +247,12 @@ function SearchPageContent() {
     setTimeout(() => inputRef.current?.focus(), 100);
   }, []);
 
-  // ── Initialize Google Maps Places ─────────────────────────────────────────
-  useEffect(() => {
-    let cancelled = false;
-    waitForGoogle()
-      .then((g) => {
-        if (cancelled) return;
-        acSvcRef.current     = new g.maps.places.AutocompleteService();
-        placesSvcRef.current = new g.maps.places.PlacesService(
-          document.createElement('div')
-        );
-        tokenRef.current = new g.maps.places.AutocompleteSessionToken();
-        setGoogleReady(true);
+  useEffect(() => { setHighlightedIdx(-1); }, [search.query]);
 
-        // If there's an initial query, trigger search immediately
-        if (initialQuery.trim().length >= 2) {
-          // Will be triggered by debouncedQuery effect below
-        }
-      })
-      .catch((err) => console.warn('[Search] Places unavailable:', err.message));
-
-    return () => { cancelled = true; };
-  }, [initialQuery]);
-
-  // ── Fetch predictions ─────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!googleReady || !acSvcRef.current) return;
-
-    const q = debouncedQuery.trim();
-    if (q.length < 2) {
-      setPredictions([]);
-      return;
-    }
-
-    setIsLoading(true);
-
-    acSvcRef.current.getPlacePredictions(
-      {
-        input:                 q,
-        sessionToken:          tokenRef.current ?? undefined,
-        locationBias:          PUNE_BOUNDS as google.maps.LatLngBoundsLiteral,
-        componentRestrictions: { country: 'in' },
-      },
-      (results, status) => {
-        setIsLoading(false);
-
-        if (
-          status !== google.maps.places.PlacesServiceStatus.OK ||
-          !results?.length
-        ) {
-          setPredictions([]);
-          return;
-        }
-
-        const mapped: Prediction[] = results.map((r) => ({
-          placeId:       r.place_id,
-          mainText:      r.structured_formatting?.main_text ?? r.description,
-          secondaryText: r.structured_formatting?.secondary_text ?? '',
-        }));
-
-        setPredictions(mapped);
-        setHighlightedIdx(-1);
-      },
-    );
-  }, [debouncedQuery, googleReady]);
-
-  // ── Select a prediction ───────────────────────────────────────────────────
+  // ── Select a result → dashboard (MapClickHandler shows pin + sheet) ───────
   const selectPrediction = useCallback((p: Prediction) => {
-    if (!placesSvcRef.current) return;
-
-    setIsResolving(true);
     saveRecentSearch(p);
-
-    placesSvcRef.current.getDetails(
-      {
-        placeId:      p.placeId,
-        sessionToken: tokenRef.current ?? undefined,
-        fields:       ['geometry', 'name', 'formatted_address'],
-      },
-      (place, status) => {
-        setIsResolving(false);
-
-        if (typeof google !== 'undefined') {
-          tokenRef.current = new google.maps.places.AutocompleteSessionToken();
-        }
-
-        if (
-          status !== google.maps.places.PlacesServiceStatus.OK ||
-          !place?.geometry?.location
-        ) {
-          router.push(`/dashboard?locationName=${encodeURIComponent(p.mainText)}`);
-          return;
-        }
-
-        const lat  = place.geometry.location.lat();
-        const lng  = place.geometry.location.lng();
-        const name = place.name ?? p.mainText;
-
-        // Navigate to dashboard — MapClickHandler will receive these params
-        // and show the pin + bottom sheet
-        router.push(
-          `/dashboard?locationName=${encodeURIComponent(name)}&lat=${lat}&lng=${lng}`
-        );
-      },
-    );
+    router.push(`/dashboard?locationName=${encodeURIComponent(p.name)}&lat=${p.lat}&lng=${p.lng}`);
   }, [router]);
 
   // ── Keyboard navigation ───────────────────────────────────────────────────
@@ -435,8 +279,9 @@ function SearchPageContent() {
   // ─────────────────────────────────────────────────────────────────────────
 
   const showResults  = predictions.length > 0;
-  const showRecent   = !showResults && query.length < 2 && recentSearches.length > 0;
-  const showEmpty    = !isLoading && !showResults && query.length >= 2;
+  const showRecent   = !showResults && search.status === 'idle' && recentSearches.length > 0;
+  const showEmpty    = search.status === 'done' && !showResults;
+  const showError    = search.status === 'error';
 
   return (
     <div
@@ -494,7 +339,7 @@ function SearchPageContent() {
           />
 
           {/* Spinner */}
-          {(isLoading || isResolving) && (
+          {(isLoading || isLocating) && (
             <svg className="w-4 h-4 text-violet-400 animate-spin flex-shrink-0"
               viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <circle cx="12" cy="12" r="10" stroke="currentColor"
@@ -504,10 +349,10 @@ function SearchPageContent() {
           )}
 
           {/* Clear */}
-          {query && !isLoading && !isResolving && (
+          {query && !isLoading && !isLocating && (
             <button
               type="button"
-              onClick={() => { setQuery(''); setPredictions([]); inputRef.current?.focus(); }}
+              onClick={() => { setQuery(''); inputRef.current?.focus(); }}
               aria-label="Clear search"
               className="text-gray-600 hover:text-gray-400 transition-colors
                 focus:outline-none flex-shrink-0"
@@ -531,15 +376,15 @@ function SearchPageContent() {
           <button
             onClick={() => {
               if (!navigator.geolocation) return;
-              setIsResolving(true);
+              setIsLocating(true);
               navigator.geolocation.getCurrentPosition(
                 (pos) => {
-                  setIsResolving(false);
+                  setIsLocating(false);
                   router.push(
                     `/dashboard?lat=${pos.coords.latitude}&lng=${pos.coords.longitude}&locationName=Current+location`
                   );
                 },
-                () => setIsResolving(false),
+                () => setIsLocating(false),
                 { enableHighAccuracy: true, timeout: 8000 },
               );
             }}
@@ -606,7 +451,7 @@ function SearchPageContent() {
                   </svg>
                 </span>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm text-gray-300 truncate">{p.mainText}</p>
+                  <p className="text-sm text-gray-300 truncate">{p.name}</p>
                   {p.secondaryText && (
                     <p className="text-xs text-gray-600 truncate mt-0.5">
                       {p.secondaryText}
@@ -615,6 +460,24 @@ function SearchPageContent() {
                 </div>
               </button>
             ))}
+          </div>
+        )}
+
+        {/* Searching… (first answer for this query not in yet) */}
+        {isLoading && !showResults && (
+          <p className="px-4 py-6 text-center text-xs text-gray-500" role="status">Searching…</p>
+        )}
+
+        {/* Error */}
+        {showError && (
+          <div className="px-6 py-10 text-center" role="alert">
+            <p className="text-sm text-red-300/90 mb-3">{describeMapsError(search.error, 'search')}</p>
+            <button
+              onClick={search.retry}
+              className="h-8 px-4 rounded-lg text-xs font-medium bg-white/[0.06] border border-white/10 text-gray-300 hover:border-white/20"
+            >
+              Try again
+            </button>
           </div>
         )}
 
@@ -680,7 +543,7 @@ function SearchPageContent() {
         )}
 
         {/* Initial hint */}
-        {query.length < 2 && !showRecent && (
+        {search.status === 'idle' && !showRecent && (
           <div className="px-4 py-8 text-center">
             <p className="text-xs text-gray-600 leading-relaxed">
               Search for any neighbourhood, landmark, road,

@@ -418,8 +418,8 @@ export interface PlacePrediction {
 }
 
 /**
- * A resolved place — the full detail returned after calling
- * PlacesService.getDetails() with a placeId.
+ * A resolved place — a search result with its address and coordinates
+ * (search is server-side: GET /maps/search).
  */
 export interface ResolvedPlace {
   placeId:  string;

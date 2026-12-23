@@ -111,7 +111,8 @@ function loadMapsScript(): Promise<typeof window.google> {
     }
 
     const script = document.createElement('script');
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_API_KEY}&libraries=places,geometry&v=weekly`;
+    // No `places`: search and reverse geocoding are server-side (GET /maps/search, /maps/reverse).
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_API_KEY}&libraries=geometry&v=weekly`;
     script.async = true;
     script.defer = true;
 
@@ -292,6 +293,7 @@ export default function MapCanvas({
 
   const { onViewportChange: storeViewportChange, setIsMapLoading } =
     useMapStore.getState();
+  const controlsHidden = useMapStore((s) => s.mapControlsHidden);
 
   // ── Load the API ──────────────────────────────────────────────────────────
 
@@ -459,7 +461,7 @@ export default function MapCanvas({
       </MapContext.Provider>
 
       {/* Custom controls */}
-      {loadState === 'ready' && (
+      {loadState === 'ready' && !controlsHidden && (
         <MapControls
           onZoomIn={handleZoomIn}
           onZoomOut={handleZoomOut}

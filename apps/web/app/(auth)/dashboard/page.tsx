@@ -35,6 +35,7 @@ import {
   fetchEmergencyServices,
   fetchPointScore,
   fetchViewportScores,
+  reverseGeocode,
   type EmergencyType,
   type PointScore,
   type ViewportMarker,
@@ -77,20 +78,13 @@ function useDebouncedValue<T>(value: T, ms: number): T {
   return v;
 }
 
-/** Reverse geocode a lat/lng to a place name using the Maps JS Geocoder. */
-async function reverseGeocode(lat: number, lng: number): Promise<string | null> {
-  if (typeof window === 'undefined' || !window.google?.maps) return null;
-  return new Promise((resolve) => {
-    new window.google.maps.Geocoder().geocode({ location: { lat, lng } }, (results, status) => {
-      if (status !== 'OK' || !results?.length) return resolve(null);
-      const r = results[0];
-      const sub = r.address_components.find(
-        (c) => c.types.includes('sublocality') || c.types.includes('neighborhood'),
-      );
-      const locality = r.address_components.find((c) => c.types.includes('locality'));
-      resolve(sub?.long_name ?? locality?.long_name ?? r.formatted_address.split(',')[0]);
-    });
-  });
+/** Place name for a point from GET /maps/reverse (server-side, OpenStreetMap). */
+async function placeNameFor(lat: number, lng: number): Promise<string | null> {
+  try {
+    return (await reverseGeocode(lat, lng)).name;
+  } catch {
+    return null;   // outside Pune / API down: the sheet keeps the coordinates
+  }
 }
 
 function pinSvg(color: string, text: string): string {
@@ -748,7 +742,7 @@ function DashboardPageContent() {
     const nonce = ++nonceRef.current;
     setSel({ lat, lng, name: knownName || `${lat.toFixed(4)}, ${lng.toFixed(4)}`, nonce });
     if (!knownName) {
-      void reverseGeocode(lat, lng).then((name) => {
+      void placeNameFor(lat, lng).then((name) => {
         if (name) setSel((prev) => (prev && prev.nonce === nonce ? { ...prev, name } : prev));
       });
     }
@@ -772,6 +766,13 @@ function DashboardPageContent() {
   }, []);
 
   const handleClose = useCallback(() => setSel(null), []);
+
+  // The sheet covers MapCanvas's zoom / locate buttons: hide them while it is open.
+  const setMapControlsHidden = useMapStore((s) => s.setMapControlsHidden);
+  useEffect(() => {
+    setMapControlsHidden(sel !== null);
+  }, [sel, setMapControlsHidden]);
+  useEffect(() => () => setMapControlsHidden(false), [setMapControlsHidden]);
 
   const pinColor = scoreQuery.data?.color ?? NEUTRAL;
   const pinText  = scoreQuery.data ? String(scoreQuery.data.score) : scoreQuery.isError ? '!' : '…';

@@ -62,6 +62,37 @@ async function findInBounds(bounds: Bounds, limit: number): Promise<LocationRow[
   return result.rows;
 }
 
+export interface LocationSearchRow extends LocationRow {
+  rank: number;
+}
+
+/** Escape LIKE metacharacters so user text matches literally. */
+function likeEscape(s: string): string {
+  return s.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+/**
+ * Seeded locations whose name / Marathi name / ward match `q`:
+ * prefix > substring > trigram similarity (pg_trgm, GIN index on name).
+ */
+async function searchByName(q: string, limit: number): Promise<LocationSearchRow[]> {
+  const esc = likeEscape(q);
+  const result = await db.query<LocationSearchRow>(
+    `SELECT ${COLUMNS},
+            (CASE WHEN l.name ILIKE $2 THEN 3
+                  WHEN l.name ILIKE $3 OR l.ward_name ILIKE $3 OR l.name_mr ILIKE $3 THEN 2
+                  ELSE 0 END
+             + GREATEST(similarity(l.name, $1), similarity(COALESCE(l.ward_name, ''), $1)))::float8 AS rank
+       FROM locations l
+      WHERE l.name ILIKE $3 OR l.ward_name ILIKE $3 OR l.name_mr ILIKE $3
+         OR similarity(l.name, $1) > 0.3 OR similarity(COALESCE(l.ward_name, ''), $1) > 0.3
+      ORDER BY rank DESC, l.name
+      LIMIT $4`,
+    [q, `${esc}%`, `%${esc}%`, limit],
+  );
+  return result.rows;
+}
+
 export interface StoredScoreRow {
   location_id:               string;
   time_window:               TimeWindow | 'overall';
@@ -111,5 +142,6 @@ export const locationsRepository = {
   findWithinRadius,
   findNearest,
   findInBounds,
+  searchByName,
   findStoredScore,
 } as const;

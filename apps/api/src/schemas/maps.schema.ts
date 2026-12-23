@@ -94,3 +94,28 @@ export const AlternativesQuerySchema = pointOrLocation({
   limit:     num(z.number().int().min(1).max(10)).default(5),
 });
 export type AlternativesQuery = z.infer<typeof AlternativesQuerySchema>;
+
+export const SearchQuerySchema = z
+  .object({
+    q:     z.preprocess(
+      (v) => (typeof v === 'string' ? v.trim() : v),
+      z.string({ required_error: 'q is required' })
+        .min(2, 'q must be at least 2 characters')
+        .max(100, 'q must be at most 100 characters'),
+    ),
+    limit: num(z.number().int().min(1).max(15)).default(8),
+    lat:   optionalNum(lat),
+    lng:   optionalNum(lng),
+  })
+  .superRefine((q, ctx) => {
+    if ((q.lat === undefined) !== (q.lng === undefined)) {
+      ctx.addIssue({ code: 'custom', path: [q.lat === undefined ? 'lat' : 'lng'], message: 'lat and lng must be given together' });
+    }
+  });
+export type SearchQuery = z.infer<typeof SearchQuerySchema>;
+
+export const ReverseQuerySchema = z.object({
+  lat: num(lat),
+  lng: num(lng),
+});
+export type ReverseQuery = z.infer<typeof ReverseQuerySchema>;

@@ -1,7 +1,6 @@
 // apps/web/app/layout.tsx
 import type { Metadata, Viewport } from 'next';
 import { Space_Grotesk, Inter, JetBrains_Mono } from 'next/font/google';
-// @ts-ignore
 import './globals.css';
 import Providers from './providers';
 import SwRegistration from '@/components/SwRegistration';

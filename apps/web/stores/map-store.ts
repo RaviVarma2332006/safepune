@@ -224,6 +224,12 @@ interface MapTransientState {
 
   /** True while the map tiles are loading (used for the map skeleton). */
   isMapLoading: boolean;
+
+  /**
+   * True while a page overlay (e.g. the dashboard bottom sheet) covers the
+   * bottom-right corner: MapCanvas then hides its zoom / locate buttons.
+   */
+  mapControlsHidden: boolean;
 }
 
 interface MapActions {
@@ -290,6 +296,9 @@ interface MapActions {
 
   /** Set the map loading state. */
   setIsMapLoading: (loading: boolean) => void;
+
+  /** Hide / show MapCanvas's zoom and locate buttons. */
+  setMapControlsHidden: (hidden: boolean) => void;
 
   /**
    * Pan the map to a coordinate. No-op if the map instance is not yet set.
@@ -381,6 +390,7 @@ const INITIAL_TRANSIENT: MapTransientState = {
   searchResultPin:        null,
   userPosition:           null,
   isMapLoading:           true,
+  mapControlsHidden:      false,
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -506,6 +516,8 @@ export const useMapStore = create<MapStore>()(
 
       // ── setIsMapLoading ───────────────────────────────────────────────────
       setIsMapLoading: (loading) => set({ isMapLoading: loading }),
+
+      setMapControlsHidden: (hidden) => set({ mapControlsHidden: hidden }),
 
       // ── panTo ─────────────────────────────────────────────────────────────
       panTo: (position, zoom) => {

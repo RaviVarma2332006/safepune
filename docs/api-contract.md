@@ -231,7 +231,7 @@ Request and response fields are given in **wire (snake)** form. "Casing OK?" com
 | `GET /users/me/contacts` (+ POST/PATCH/DELETE) | — | — | `contacts[]{id, contact_name, contact_phone, relationship, notify_on_sos, priority_order}, total` | No | — | **Skip** for the API. The SOS endpoint reads contacts server-side. Fix the dead `/profile#contacts` link instead. |
 | `GET /maps/emergency-services` | — | — | — | No (unmounted) | — | **Skip** (the nearest station comes inside the `POST /sos` response). |
 | `GET /maps/heatmap` | — | — | — | No (unmounted) | — | **Skip** (the page is a stub; `HeatmapLayer` is gone). |
-| `GET /maps/search`, `POST /maps/geocode` | — (search uses legacy Places client-side) | — | — | No (unmounted) | — | **Should**: the search page breaks on new GCP projects; server-side geocoding is needed for `/routes/suggest` anyway. |
+| `GET /maps/search`, `GET /maps/reverse` | `lib/maps-api.ts` (search page, `HomeSearchBar`, `LocationAutocomplete`, dashboard tap) | see section 9 | see section 9 | Yes | Yes | done (D12 overridden). `POST /maps/geocode` is still not built. |
 | `GET /health` | ops | — | `status, checks{postgres, redis}` | Yes | — | done |
 
 ---
@@ -262,7 +262,7 @@ Request and response fields are given in **wire (snake)** form. "Casing OK?" com
 | D9 | Migration 011: `cancelled` added to `sos_status`, plus the listed `sos_alerts` columns and a `sos_location_pings` table. | SOS task |
 | D10 | Report coordinates come from `?lat&lng`, else GPS. Nullable `location_text`; `occurred_at` defaults to now; login is required (`is_anonymous` hides the identity). | reports task |
 | D11 | `weight` comes from `FACTOR_WEIGHTS_DAY`/`_NIGHT`, and `normalised_value = contribution / (weight × 100)` (stored fallback; live scores take it from the algorithm); the snake factor keys are as listed. | done |
-| D12 | **Overridden by the owner:** no server-side search or autocomplete; the client's Places search stays. The legacy place/autocomplete and place/details calls were deleted with the old `maps.service.ts`. | done |
+| D12 | **Overridden again by the owner (2026-12-23):** search and reverse geocoding are server-side, `GET /maps/search` and `GET /maps/reverse` (seeded locations + OpenStreetMap Photon/Nominatim, no Google key). The web's Google Places/Geocoder code is removed. See section 9. | done |
 
 ## Decisions I need from the owner
 
@@ -350,4 +350,23 @@ hour, radius_km, min_score, count
 alternatives[] {location_id, name, ward_name, lat, lng, score, level, label, color, distance_m, distance_km}
 ```
 
-Removed: `/maps/geocode`, `/maps/search`, `/maps/score` (replaced by `/scores`).
+### `GET /maps/search?q[&limit=8 (1–15)&lat&lng]`
+`q` is trimmed, 2–100 characters (else 400 `VALIDATION_ERROR`). `lat`/`lng` are optional and must come together (a bias point, Pune-checked). Rate limit 60/min per IP (429 `RATE_LIMITED`).
+1. Seeded `locations` matched on `name`, `ward_name`, `name_mr` (prefix ILIKE > substring ILIKE > `pg_trgm` similarity > 0.3), `source: "safepune"`, listed first.
+2. Photon (`PHOTON_URL`, default photon.komoot.io), Pune bbox, 3 s timeout. If it fails: Nominatim (`NOMINATIM_URL`), `bounded=1`, `countrycodes=in`, User-Agent `GEOCODER_USER_AGENT`, at most 1 request/s across all API instances (Redis slot). If both fail, only the seeded matches (`provider: "none"`), never a 500.
+3. Upstream results outside Pune are dropped; a result with the same name as a seeded match within 1.5 km is dropped.
+
+Redis cache 24 h, key `search:v1:{normalised lowercase q}:{limit}[:{lat2},{lng2}]`; answers where every upstream failed are cached 60 s only. Header `X-Cache: HIT|MISS`.
+```
+query, count, provider photon|nominatim|none
+results[] {place_id ("sp:<location uuid>" | "osm:N|W|R<osm_id>"), name, secondary_text|null,
+           lat, lng, source safepune|photon|nominatim, location_id? (safepune only)}
+```
+
+### `GET /maps/reverse?lat&lng`
+Pune-checked (400 `OUT_OF_BOUNDS`). Photon reverse → Nominatim reverse → nearest seeded location within 3 km (`"{ward}, Pune"`) → `null` name. Cache 24 h by coordinates rounded to 4 decimals (`reverse:v1:{lat4},{lng4}`); `X-Cache` header.
+```
+lat, lng (rounded), name|null, secondary_text|null, source photon|nominatim|safepune|null
+```
+
+Removed: `/maps/geocode`, `/maps/score` (replaced by `/scores`). `/maps/search` was re-added server-side (above).

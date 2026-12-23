@@ -12,7 +12,8 @@ Monorepo: npm workspaces + turbo. `apps/api` (Express + TypeScript, PostgreSQL/P
 - Don't use `loading=async` in the script URL.
 - `apps/web/app/(auth)/layout.tsx` renders page children INSIDE `<MapCanvas>` so `useMapContext()` works in pages. Keep it that way.
 - `google.maps.visualization.HeatmapLayer` was removed by Google in May 2026. Never use it.
-- The legacy Directions and Places APIs can't be enabled on new Google Cloud projects. Use the Routes API and the Geocoding API, called server-side from `apps/api`.
+- The script loads `libraries=geometry` only. The Google Places client code is removed: place search and reverse geocoding are server-side, `GET /api/v1/maps/search` and `/maps/reverse` (seeded locations + OpenStreetMap Photon, falling back to Nominatim; no Google key). Don't add `google.maps.places` or `google.maps.Geocoder` back.
+- The legacy Directions and Places APIs can't be enabled on new Google Cloud projects, and billing is off on ours. For routes use the Routes API, called server-side from `apps/api`.
 
 ## API (`apps/api`)
 - Response envelope: success → `{ success: true, data }`; error → `{ success: false, error: { code, message } }`.

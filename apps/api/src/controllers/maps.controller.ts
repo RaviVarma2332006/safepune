@@ -3,13 +3,22 @@
  *   GET /api/v1/maps/emergency-services?lat&lng[&radius_m&type&limit]
  *   GET /api/v1/maps/heatmap[?type&months&north&south&east&west]
  *   GET /api/v1/maps/alternatives?lat&lng | location_id [&radius_km&min_score&limit&hour]
+ *   GET /api/v1/maps/search?q[&limit&lat&lng]       (server-side search, replaces Google Places)
+ *   GET /api/v1/maps/reverse?lat&lng                (reverse geocoding, replaces Google Geocoder)
  */
 
 import type { Request, Response } from 'express';
 
 import { parseOrThrow } from '@/lib/validate';
-import { AlternativesQuerySchema, EmergencyQuerySchema, HeatmapQuerySchema } from '@/schemas/maps.schema';
+import {
+  AlternativesQuerySchema,
+  EmergencyQuerySchema,
+  HeatmapQuerySchema,
+  ReverseQuerySchema,
+  SearchQuerySchema,
+} from '@/schemas/maps.schema';
 import { mapsService } from '@/services/maps.service';
+import { placesService } from '@/services/places.service';
 
 export async function getEmergencyServices(req: Request, res: Response): Promise<void> {
   const q = parseOrThrow(EmergencyQuerySchema, req.query);
@@ -35,4 +44,19 @@ export async function getAlternatives(req: Request, res: Response): Promise<void
     : { lat: q.lat as number, lng: q.lng as number };
   const data = await mapsService.alternatives(ref, q.radius_km, q.min_score, q.limit, q.hour);
   res.status(200).json({ success: true, data });
+}
+
+export async function searchPlaces(req: Request, res: Response): Promise<void> {
+  const q = parseOrThrow(SearchQuerySchema, req.query);
+  const bias = q.lat !== undefined && q.lng !== undefined ? { lat: q.lat, lng: q.lng } : undefined;
+  const result = await placesService.search(q.q, q.limit, bias);
+  res.setHeader('X-Cache', result.cache);
+  res.status(200).json({ success: true, data: result.data });
+}
+
+export async function reverseGeocode(req: Request, res: Response): Promise<void> {
+  const q = parseOrThrow(ReverseQuerySchema, req.query);
+  const result = await placesService.reverse(q.lat, q.lng);
+  res.setHeader('X-Cache', result.cache);
+  res.status(200).json({ success: true, data: result.data });
 }

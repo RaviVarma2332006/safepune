@@ -114,6 +114,25 @@ const envSchema = z.object({
     .startsWith('AIza', { message: 'GOOGLE_MAPS_SERVER_KEY must start with AIza' })
     .optional(),
 
+  // ── Geocoding (OpenStreetMap: Photon, Nominatim fallback) ────────────────
+  // No key needed. Nominatim's usage policy requires an identifying
+  // User-Agent; requests to it are throttled to 1/s by the API.
+  GEOCODER_USER_AGENT: z
+    .string()
+    .min(3)
+    .default('SafePune/1.0 (student project)'),
+
+  // Base URLs, overridable for self-hosting or testing the fallback chain.
+  PHOTON_URL: z
+    .string()
+    .url()
+    .default('https://photon.komoot.io'),
+
+  NOMINATIM_URL: z
+    .string()
+    .url()
+    .default('https://nominatim.openstreetmap.org'),
+
   // ── AWS ───────────────────────────────────────────────────────────────────
   AWS_REGION: z
     .string()
