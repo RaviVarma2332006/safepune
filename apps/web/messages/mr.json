@@ -1,0 +1,12 @@
+{
+  "nav": {
+    "map": "नकाशा", "routes": "मार्ग",
+    "sos": "SOS",   "report": "तक्रार", "profile": "प्रोफाइल"
+  },
+  "score": {
+    "verySafe": "अत्यंत सुरक्षित", "safe": "सुरक्षित",
+    "moderateRisk": "मध्यम धोका",   "highRisk": "उच्च धोका"
+  },
+  "sos": { "active": "सक्रिय", "idle": "SOS", "markSafe": "मी सुरक्षित आहे" },
+  "common": { "loading": "लोड होत आहे…", "back": "मागे", "cancel": "रद्द करा" }
+}

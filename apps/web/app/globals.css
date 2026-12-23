@@ -1,0 +1,65 @@
+/* apps/web/app/globals.css
+   This file is imported by layout.tsx and is the single entry point
+   for Tailwind CSS. PostCSS processes it at build time.
+   Never link to this file with a <link> tag — the import in layout.tsx
+   is what triggers the Tailwind build pipeline. */
+
+/* stylelint-disable at-rule-no-unknown */
+@import "tailwindcss/base";
+@import "tailwindcss/components";
+@import "tailwindcss/utilities";
+/* stylelint-enable at-rule-no-unknown */
+
+/* SafePune custom CSS properties — design tokens used throughout */
+:root {
+  --sp-violet:  #7C5CFC;
+  --sp-teal:    #7ECBA1;
+  --sp-amber:   #F4A642;
+  --sp-red:     #E05C5C;
+  --sp-bg:      #0E1117;
+  --sp-surface: #161B25;
+  --sp-border:  #1F2937;
+  --sp-text:    #F0F0F0;
+  --sp-muted:   #6B7280;
+}
+
+/* Smooth scrolling, font smoothing, and box model reset */
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--sp-bg);
+  color: var(--sp-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Remove tap highlight on mobile (iOS blue flash) */
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Custom scrollbar for Webkit browsers */
+::-webkit-scrollbar       { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--sp-border); border-radius: 2px; }
+
+/* Hide scrollbar utility (used on horizontal chip rows) */
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Safe area padding utility (iOS notch / Android gesture bar) */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Custom lint rule to ignore unknown at-rules */
+/* VS Code settings must not be placed in CSS files. If your editor
+   warns about unknown @-rules like @tailwind, configure the
+   setting "css.lint.unknownAtRules": "ignore" in your workspace
+   or user settings instead. */

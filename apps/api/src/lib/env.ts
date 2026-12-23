@@ -1,0 +1,190 @@
+/**
+ * SafePune — Environment Variable Validation
+ * ==========================================
+ * Uses Zod to parse and validate all process.env variables at startup.
+ *
+ * WHY THIS MATTERS:
+ * Without this file, a missing DATABASE_URL would cause the first database
+ * query to fail with a cryptic "Cannot read property of undefined" error
+ * deep inside a controller. With this file, the process refuses to start
+ * and prints exactly which variable is missing and what format it expects.
+ *
+ * USAGE:
+ *   import { env } from '@/lib/env';
+ *   env.DATABASE_URL  // fully typed, guaranteed to exist
+ *
+ * Never import process.env directly anywhere else in the codebase.
+ * Always import from this module so you get type safety and validation.
+ */
+
+import { z } from 'zod';
+
+// ── Schema definition ─────────────────────────────────────────────────────────
+const envSchema = z.object({
+
+  // ── Application ──────────────────────────────────────────────────────────
+  NODE_ENV: z
+    .enum(['development', 'test', 'staging', 'production'])
+    .default('development'),
+
+  PORT: z
+    .string()
+    .default('4000')
+    .transform(Number)
+    .pipe(z.number().min(1024).max(65535)),
+
+  // ── PostgreSQL ────────────────────────────────────────────────────────────
+  // Full connection string: postgresql://user:password@host:port/database
+  DATABASE_URL: z
+    .string()
+    .url()
+    .startsWith('postgresql://', {
+      message: 'DATABASE_URL must start with postgresql://',
+    }),
+
+  // Maximum number of clients in the connection pool.
+  // Increase for production; keep low for development to avoid exhausting
+  // the database's max_connections setting.
+  DATABASE_POOL_MAX: z
+    .string()
+    .default('20')
+    .transform(Number)
+    .pipe(z.number().min(1).max(100)),
+
+  // How long (ms) a query is allowed to run before being cancelled.
+  DATABASE_STATEMENT_TIMEOUT_MS: z
+    .string()
+    .default('30000')
+    .transform(Number)
+    .pipe(z.number().min(1000)),
+
+  // How long (ms) a client can sit idle before being released from the pool.
+  DATABASE_IDLE_TIMEOUT_MS: z
+    .string()
+    .default('10000')
+    .transform(Number)
+    .pipe(z.number().min(1000)),
+
+  // ── Redis ─────────────────────────────────────────────────────────────────
+  // Connection string: redis://[:password@]host[:port]
+  REDIS_URL: z
+    .string()
+    .min(1, { message: 'REDIS_URL is required' }),
+
+  // All SafePune Redis keys are prefixed with this string to avoid collisions
+  // when sharing a Redis instance with other applications.
+  REDIS_KEY_PREFIX: z
+    .string()
+    .default('sp:'),
+
+  // ── JWT Authentication ────────────────────────────────────────────────────
+  // Generate with: node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+  // Must be at least 32 characters (64 recommended).
+  JWT_SECRET: z
+    .string()
+    .min(32, { message: 'JWT_SECRET must be at least 32 characters' }),
+
+  JWT_ACCESS_EXPIRES_IN: z
+    .string()
+    .default('15m'),
+
+  JWT_REFRESH_EXPIRES_IN: z
+    .string()
+    .default('7d'),
+
+  // ── Google Maps ───────────────────────────────────────────────────────────
+  // Server-side key: restricted to your server IP, never exposed to browser.
+  // Enables: Geocoding API, Places API, Directions API.
+  GOOGLE_MAPS_SERVER_KEY: z
+    .string()
+    .startsWith('AIza', { message: 'GOOGLE_MAPS_SERVER_KEY must start with AIza' })
+    .optional(),
+
+  // ── AWS ───────────────────────────────────────────────────────────────────
+  AWS_REGION: z
+    .string()
+    .default('ap-south-1'),
+
+  AWS_ACCESS_KEY_ID: z
+    .string()
+    .optional(),
+
+  AWS_SECRET_ACCESS_KEY: z
+    .string()
+    .optional(),
+
+  S3_BUCKET_MEDIA: z
+    .string()
+    .default('safepune-media-dev'),
+
+  SNS_TOPIC_SOS: z
+    .string()
+    .optional(),
+
+  // ── reCAPTCHA (anonymous report verification) ─────────────────────────────
+  RECAPTCHA_SECRET_KEY: z
+    .string()
+    .optional(),
+
+  // ── ERSS 112 Integration (optional) ──────────────────────────────────────
+  ERSS_API_URL: z
+    .string()
+    .url()
+    .optional(),
+
+  ERSS_API_KEY: z
+    .string()
+    .optional(),
+
+  // ── Logging ───────────────────────────────────────────────────────────────
+  // 'fatal'|'error'|'warn'|'info'|'debug'|'trace'
+  LOG_LEVEL: z
+    .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace'])
+    .default('info'),
+});
+
+// ── Parse and export ──────────────────────────────────────────────────────────
+
+/**
+ * Parse process.env against the schema.
+ * Throws a ZodError with human-readable field errors if validation fails.
+ * In all cases, logs the specific missing/invalid field before exiting.
+ */
+function parseEnv() {
+  const result = envSchema.safeParse(process.env);
+
+  if (!result.success) {
+    console.error('\n❌  SafePune API failed to start — invalid environment variables:\n');
+
+    result.error.issues.forEach((issue) => {
+      console.error(`   ${issue.path.join('.')}: ${issue.message}`);
+    });
+
+    console.error('\n   Copy .env.example to .env and fill in the missing values.\n');
+
+    // Exit immediately — do not attempt to start the server
+    process.exit(1);
+  }
+
+  return result.data;
+}
+
+/**
+ * Validated, typed environment configuration.
+ * Import this instead of process.env throughout the codebase.
+ *
+ * @example
+ * import { env } from '@/lib/env';
+ * const pool = new Pool({ connectionString: env.DATABASE_URL });
+ */
+export const env = parseEnv();
+
+/**
+ * Derived helpers computed once from the validated env.
+ */
+export const isDev  = env.NODE_ENV === 'development';
+export const isProd = env.NODE_ENV === 'production';
+export const isTest = env.NODE_ENV === 'test';
+
+// Re-export the type so other files can use it without importing zod
+export type Env = z.infer<typeof envSchema>;

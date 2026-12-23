@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+
+# Build output
+.next/
+dist/
+.turbo/
+*.tsbuildinfo
+coverage/
+
+# Environment files (secrets) — only the examples are committed
+.env
+.env.*
+!.env.example

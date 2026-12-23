@@ -1,0 +1,800 @@
+/**
+ * SafePune — Login Page
+ * =======================
+ * LOCATION: apps/web/app/login/page.tsx
+ *
+ * Two-step OTP authentication screen.
+ *
+ * STEP 1 — PHONE ENTRY:
+ *   A single +91 prefixed phone input. On submit calls
+ *   POST /api/v1/auth/request-otp. A 60-second resend
+ *   cooldown is enforced client-side after each successful send.
+ *
+ * STEP 2 — OTP ENTRY:
+ *   Six individual digit boxes. Focus auto-advances on digit
+ *   entry and retreats on backspace. Paste of a 6-digit string
+ *   fills all boxes at once. On auto-complete (all 6 digits
+ *   filled) the form submits automatically without a button tap.
+ *   Calls POST /api/v1/auth/verify-otp.
+ *
+ * ON SUCCESS:
+ *   - authStore.setSession(user) populates the Zustand store
+ *   - router.replace() navigates to ?returnTo or /dashboard
+ *   - The JWT httpOnly cookies were set by the API response
+ *     (withCredentials: true in Axios)
+ *
+ * SECONDARY AUTH:
+ *   Google Sign-In button is shown on step 1.
+ *   It calls POST /api/v1/auth/google with the Google ID token.
+ *   If the account is not linked (404 GOOGLE_NOT_LINKED) we
+ *   surface a contextual error — no silent failure.
+ *
+ * ACCESSIBILITY:
+ *   - All interactive elements have explicit aria-labels
+ *   - Error messages are announced via aria-live="assertive"
+ *   - Step heading updates are announced via aria-live="polite"
+ *   - OTP boxes have inputmode="numeric" so mobile keyboards
+ *     show the numeric pad automatically
+ *   - Focus is managed programmatically between steps
+ */
+
+'use client';
+
+import React, {
+  useState,
+  useRef,
+  useCallback,
+  useEffect,
+  type FormEvent,
+  type KeyboardEvent,
+  type ClipboardEvent,
+  type ChangeEvent,
+} from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
+import {
+  apiPost,
+  getApiErrorMessage,
+  isApiError,
+} from '@/lib/api-client';
+import { useAuthStore } from '@/stores/auth-store';
+import type { AuthUser } from '@/stores/auth-store';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 1 — CONSTANTS
+// ─────────────────────────────────────────────────────────────────────────────
+
+const OTP_LENGTH             = 6;
+const RESEND_COOLDOWN_S      = 60;
+const PHONE_REGEX            = /^[6-9]\d{9}$/; // 10 digits, starts with 6–9
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 2 — TYPES
+// ─────────────────────────────────────────────────────────────────────────────
+
+type Step = 'phone' | 'otp';
+
+interface VerifyOtpResponse {
+  access_token:  string;
+  refresh_token: string;
+  expires_in:    number;
+  is_new_user:   boolean;
+  user:          AuthUser;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 3 — SMALL SHARED COMPONENTS
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Full-width primary button with loading spinner. */
+function PrimaryButton({
+  children,
+  loading = false,
+  disabled = false,
+  type = 'submit',
+  onClick,
+}: {
+  children: React.ReactNode;
+  loading?: boolean;
+  disabled?: boolean;
+  type?: 'submit' | 'button';
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type={type}
+      onClick={onClick}
+      disabled={disabled || loading}
+      className={[
+        'w-full h-12 rounded-xl font-semibold text-sm tracking-wide',
+        'bg-violet-600 text-white',
+        'transition-all duration-200',
+        'flex items-center justify-center gap-2',
+        'focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0E1117]',
+        loading || disabled
+          ? 'opacity-50 cursor-not-allowed'
+          : 'hover:bg-violet-500 active:scale-[0.98]',
+      ].join(' ')}
+    >
+      {loading && (
+        <svg
+          className="w-4 h-4 animate-spin text-white/70"
+          viewBox="0 0 24 24"
+          fill="none"
+          aria-hidden="true"
+        >
+          <circle
+            cx="12" cy="12" r="10"
+            stroke="currentColor" strokeWidth="3"
+            strokeDasharray="31.4" strokeDashoffset="10"
+            strokeLinecap="round"
+          />
+        </svg>
+      )}
+      {children}
+    </button>
+  );
+}
+
+/** Inline error banner. */
+function ErrorBanner({ message }: { message: string }) {
+  if (!message) return null;
+  return (
+    <div
+      role="alert"
+      aria-live="assertive"
+      aria-atomic="true"
+      className="flex items-start gap-3 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3"
+    >
+      <svg
+        viewBox="0 0 24 24" fill="none" stroke="#E05C5C"
+        strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+        className="w-4 h-4 flex-shrink-0 mt-0.5"
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="12" r="10" />
+        <line x1="12" y1="8" x2="12" y2="12" />
+        <line x1="12" y1="16" x2="12.01" y2="16" />
+      </svg>
+      <p className="text-sm text-red-400 leading-snug">{message}</p>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 4 — PHONE STEP
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface PhoneStepProps {
+  onSuccess: (phone: string) => void;
+}
+
+function PhoneStep({ onSuccess }: PhoneStepProps) {
+  const [phone,   setPhone]   = useState('');
+  const [error,   setError]   = useState('');
+  const [loading, setLoading] = useState(false);
+  const inputRef              = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+
+    const cleaned = phone.replace(/\D/g, '');
+    if (!PHONE_REGEX.test(cleaned)) {
+      setError('Enter a valid 10-digit Indian mobile number starting with 6–9.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await apiPost('/auth/request-otp', { phone: `+91${cleaned}` });
+      onSuccess(`+91${cleaned}`);
+    } catch (err) {
+      if (isApiError(err, 'RATE_LIMITED')) {
+        setError('Too many OTP requests. Please wait an hour before trying again.');
+      } else if (isApiError(err, 'ACCOUNT_SUSPENDED')) {
+        setError('This account has been suspended. Contact support if you believe this is an error.');
+      } else {
+        setError(getApiErrorMessage(err));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
+    // Allow only digits; strip all non-numeric characters as typed
+    const raw = e.target.value.replace(/\D/g, '').slice(0, 10);
+    setPhone(raw);
+    if (error) setError('');
+  };
+
+  return (
+    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+
+      {/* Phone input */}
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="phone" className="text-sm font-medium text-gray-400">
+          Mobile number
+        </label>
+        <div className="flex rounded-xl overflow-hidden border border-white/10 bg-[#161B25] focus-within:border-violet-500/60 focus-within:ring-1 focus-within:ring-violet-500/30 transition-all">
+          {/* +91 prefix */}
+          <div className="flex items-center gap-1.5 px-3 border-r border-white/10 bg-white/[0.03]">
+            <span className="text-base" aria-hidden="true">🇮🇳</span>
+            <span className="text-sm text-gray-400 font-mono">+91</span>
+          </div>
+          <input
+            ref={inputRef}
+            id="phone"
+            name="phone"
+            type="tel"
+            inputMode="numeric"
+            autoComplete="tel-national"
+            value={phone}
+            onChange={handleChange}
+            placeholder="98765 43210"
+            aria-label="Indian mobile number (without +91)"
+            aria-describedby={error ? 'phone-error' : undefined}
+            aria-invalid={!!error}
+            className={[
+              'flex-1 bg-transparent px-4 py-3.5 text-base text-gray-100',
+              'placeholder:text-gray-600 outline-none font-mono tracking-widest',
+            ].join(' ')}
+          />
+        </div>
+        {error && (
+          <p id="phone-error" className="text-xs text-red-400 leading-snug" role="alert" aria-live="assertive">
+            {error}
+          </p>
+        )}
+      </div>
+
+      <PrimaryButton loading={loading} disabled={phone.replace(/\D/g, '').length < 10}>
+        Send OTP
+      </PrimaryButton>
+
+      <p className="text-xs text-center text-gray-600 leading-relaxed">
+        A 6-digit code will be sent to this number via SMS.
+        Standard messaging rates may apply.
+      </p>
+    </form>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 5 — OTP STEP
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface OtpStepProps {
+  phone:       string;
+  onSuccess:   (user: AuthUser, isNewUser: boolean) => void;
+  onChangePhone: () => void;
+}
+
+function OtpStep({ phone, onSuccess, onChangePhone }: OtpStepProps) {
+  const [digits,    setDigits]    = useState<string[]>(Array(OTP_LENGTH).fill(''));
+  const [error,     setError]     = useState('');
+  const [loading,   setLoading]   = useState(false);
+  const [cooldown,  setCooldown]  = useState(RESEND_COOLDOWN_S);
+  const [resending, setResending] = useState(false);
+  const inputRefs = useRef<Array<HTMLInputElement | null>>(Array(OTP_LENGTH).fill(null));
+  const autoSubmitRef = useRef(false);
+
+  // Focus first box on mount
+  useEffect(() => {
+    inputRefs.current[0]?.focus();
+  }, []);
+
+  // Countdown timer
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const id = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(id);
+  }, [cooldown]);
+
+  // Auto-submit when all boxes are filled
+  useEffect(() => {
+    const full = digits.every((d) => d !== '') && digits.length === OTP_LENGTH;
+    if (full && !autoSubmitRef.current && !loading) {
+      autoSubmitRef.current = true;
+      submitOtp(digits.join(''));
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [digits]);
+
+  const submitOtp = async (otp: string) => {
+    setError('');
+    setLoading(true);
+    try {
+      const result = await apiPost<VerifyOtpResponse>('/auth/verify-otp', {
+        phone,
+        otp,
+      });
+      onSuccess(result.user, result.is_new_user);
+    } catch (err) {
+      autoSubmitRef.current = false;
+      setDigits(Array(OTP_LENGTH).fill(''));
+      inputRefs.current[0]?.focus();
+
+      if (isApiError(err, 'OTP_EXPIRED')) {
+        setError('This OTP has expired. Request a new one below.');
+      } else if (isApiError(err, 'INVALID_OTP')) {
+        setError('Incorrect code. Check the SMS and try again.');
+      } else if (isApiError(err, 'TOO_MANY_ATTEMPTS')) {
+        setError('Too many incorrect attempts. This number is locked for 15 minutes.');
+      } else {
+        setError(getApiErrorMessage(err));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleKeyDown = useCallback((index: number, e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace') {
+      if (digits[index] !== '') {
+        // Clear current box
+        setDigits((prev) => {
+          const next = [...prev];
+          next[index] = '';
+          return next;
+        });
+      } else if (index > 0) {
+        // Move focus to previous box and clear it
+        inputRefs.current[index - 1]?.focus();
+        setDigits((prev) => {
+          const next = [...prev];
+          next[index - 1] = '';
+          return next;
+        });
+      }
+      autoSubmitRef.current = false;
+    }
+
+    if (e.key === 'ArrowLeft' && index > 0) {
+      inputRefs.current[index - 1]?.focus();
+    }
+    if (e.key === 'ArrowRight' && index < OTP_LENGTH - 1) {
+      inputRefs.current[index + 1]?.focus();
+    }
+  }, [digits]);
+
+  const handleChange = useCallback((index: number, e: ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value.replace(/\D/g, '');
+    if (!val) return;
+
+    // Accept only the last digit typed (in case a digit was already present)
+    const digit = val.slice(-1);
+    setDigits((prev) => {
+      const next = [...prev];
+      next[index] = digit;
+      return next;
+    });
+    setError('');
+
+    // Advance focus
+    if (index < OTP_LENGTH - 1) {
+      inputRefs.current[index + 1]?.focus();
+    }
+  }, []);
+
+  const handlePaste = useCallback((e: ClipboardEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, OTP_LENGTH);
+    if (!pasted) return;
+
+    const next = Array(OTP_LENGTH).fill('');
+    pasted.split('').forEach((ch, i) => { next[i] = ch; });
+    setDigits(next);
+    setError('');
+
+    // Focus the box after the last pasted digit
+    const focusIdx = Math.min(pasted.length, OTP_LENGTH - 1);
+    inputRefs.current[focusIdx]?.focus();
+  }, []);
+
+  const handleResend = async () => {
+    if (cooldown > 0 || resending) return;
+    setResending(true);
+    setError('');
+    setDigits(Array(OTP_LENGTH).fill(''));
+    autoSubmitRef.current = false;
+    try {
+      await apiPost('/auth/request-otp', { phone });
+      setCooldown(RESEND_COOLDOWN_S);
+      inputRefs.current[0]?.focus();
+    } catch (err) {
+      setError(getApiErrorMessage(err));
+    } finally {
+      setResending(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-5">
+
+      {/* OTP boxes */}
+      <div className="flex flex-col gap-3">
+        <div
+          className="flex gap-2 justify-center"
+          role="group"
+          aria-label="Enter the 6-digit OTP"
+        >
+          {digits.map((digit, i) => (
+            <input
+              key={i}
+              ref={(el) => { inputRefs.current[i] = el; }}
+              type="text"
+              inputMode="numeric"
+              pattern="\d*"
+              maxLength={2}      /* maxLength 2 so typing a new digit when box is filled */
+              value={digit}      /* replaces rather than appends                         */
+              autoComplete={i === 0 ? 'one-time-code' : 'off'}
+              aria-label={`OTP digit ${i + 1} of ${OTP_LENGTH}`}
+              onChange={(e) => handleChange(i, e)}
+              onKeyDown={(e) => handleKeyDown(i, e)}
+              onPaste={handlePaste}
+              onFocus={(e) => e.target.select()}
+              disabled={loading}
+              className={[
+                'w-11 h-14 rounded-xl text-center text-xl font-mono font-semibold',
+                'bg-[#161B25] border transition-all duration-150 outline-none',
+                'focus:border-violet-500 focus:ring-1 focus:ring-violet-500/30',
+                digit
+                  ? 'border-violet-500/60 text-violet-300'
+                  : 'border-white/10 text-gray-300',
+                loading ? 'opacity-50 cursor-not-allowed' : '',
+              ].join(' ')}
+            />
+          ))}
+        </div>
+
+        {error && (
+          <p className="text-xs text-center text-red-400 leading-snug" role="alert" aria-live="assertive">
+            {error}
+          </p>
+        )}
+      </div>
+
+      {/* Loading indicator while verifying */}
+      {loading && (
+        <div className="flex items-center justify-center gap-2 py-1">
+          <svg className="w-4 h-4 animate-spin text-violet-400" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3"
+              strokeDasharray="31.4" strokeDashoffset="10" strokeLinecap="round"/>
+          </svg>
+          <span className="text-sm text-gray-500">Verifying…</span>
+        </div>
+      )}
+
+      {/* Manual submit (in case auto-submit didn't trigger) */}
+      {!loading && digits.every((d) => d !== '') && (
+        <PrimaryButton
+          type="button"
+          onClick={() => submitOtp(digits.join(''))}
+          loading={loading}
+        >
+          Verify OTP
+        </PrimaryButton>
+      )}
+
+      {/* Resend + change phone row */}
+      <div className="flex items-center justify-between text-sm">
+        <button
+          type="button"
+          onClick={onChangePhone}
+          className="text-gray-500 hover:text-gray-300 transition-colors"
+        >
+          Change number
+        </button>
+
+        <button
+          type="button"
+          onClick={handleResend}
+          disabled={cooldown > 0 || resending}
+          aria-label={cooldown > 0 ? `Resend OTP in ${cooldown} seconds` : 'Resend OTP'}
+          className={[
+            'font-medium transition-colors',
+            cooldown > 0 || resending
+              ? 'text-gray-600 cursor-not-allowed'
+              : 'text-violet-400 hover:text-violet-300',
+          ].join(' ')}
+        >
+          {resending
+            ? 'Sending…'
+            : cooldown > 0
+            ? `Resend in ${cooldown}s`
+            : 'Resend OTP'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 6 — GOOGLE OAUTH BUTTON
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface GoogleButtonProps {
+  onSuccess: (user: AuthUser) => void;
+  onError:   (message: string) => void;
+}
+
+function GoogleButton({ onSuccess, onError }: GoogleButtonProps) {
+  const [loading, setLoading] = useState(false);
+
+  const handleGoogleSignIn = async () => {
+    // Google Sign-In using the Identity Services SDK.
+    // The SDK must be loaded in app/layout.tsx:
+    //   <Script src="https://accounts.google.com/gsi/client" />
+    if (typeof window === 'undefined' || !(window as unknown as { google?: { accounts?: { id?: { initialize: (config: unknown) => void; prompt: () => void } } } }).google?.accounts?.id) {
+      onError('Google Sign-In is not available. Please use OTP instead.');
+      return;
+    }
+
+    const googleAccounts = (window as unknown as {
+      google: {
+        accounts: {
+          id: {
+            initialize: (config: unknown) => void;
+            prompt: () => void;
+          }
+        }
+      }
+    }).google.accounts.id;
+
+    setLoading(true);
+
+    googleAccounts.initialize({
+      client_id: process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID,
+      callback:  async (response: { credential?: string }) => {
+        if (!response.credential) {
+          setLoading(false);
+          onError('Google Sign-In was cancelled.');
+          return;
+        }
+        try {
+          const result = await apiPost<VerifyOtpResponse>('/auth/google', {
+            id_token: response.credential,
+          });
+          onSuccess(result.user);
+        } catch (err) {
+          if (isApiError(err, 'GOOGLE_NOT_LINKED')) {
+            onError(
+              'No SafePune account is linked to this Google address. ' +
+              'Please sign in with your phone number first, then link Google from your profile settings.'
+            );
+          } else {
+            onError(getApiErrorMessage(err));
+          }
+        } finally {
+          setLoading(false);
+        }
+      },
+    });
+
+    googleAccounts.prompt();
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={handleGoogleSignIn}
+      disabled={loading}
+      className={[
+        'w-full h-12 rounded-xl font-medium text-sm',
+        'flex items-center justify-center gap-3',
+        'bg-white/[0.04] border border-white/10 text-gray-300',
+        'hover:bg-white/[0.07] hover:border-white/20 transition-all duration-200',
+        'focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0E1117]',
+        loading ? 'opacity-50 cursor-not-allowed' : 'active:scale-[0.98]',
+      ].join(' ')}
+      aria-label="Sign in with Google"
+    >
+      {loading ? (
+        <svg className="w-4 h-4 animate-spin text-gray-500" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3"
+            strokeDasharray="31.4" strokeDashoffset="10" strokeLinecap="round"/>
+        </svg>
+      ) : (
+        /* Google G logo (official colours) */
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+          <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+          <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+          <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+        </svg>
+      )}
+      Continue with Google
+    </button>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 7 — PAGE
+// ─────────────────────────────────────────────────────────────────────────────
+
+export default function LoginPage() {
+  const router       = useRouter();
+  const searchParams = useSearchParams();
+  const setSession   = useAuthStore((s) => s.setSession);
+  const isAuth       = useAuthStore((s) => s.isAuthenticated);
+
+  const [step,         setStep]         = useState<Step>('phone');
+  const [phone,        setPhone]        = useState('');
+  const [globalError,  setGlobalError]  = useState('');
+
+  // If already authenticated, skip login
+  useEffect(() => {
+    if (isAuth) {
+      const returnTo = searchParams.get('returnTo') ?? '/dashboard';
+      router.replace(decodeURIComponent(returnTo));
+    }
+  }, [isAuth, router, searchParams]);
+
+  const handlePhoneSuccess = (verifiedPhone: string) => {
+    setPhone(verifiedPhone);
+    setGlobalError('');
+    setStep('otp');
+  };
+
+  const handleOtpSuccess = (user: AuthUser, isNewUser: boolean) => {
+    setSession(user);
+    const returnTo = searchParams.get('returnTo') ?? '/dashboard';
+    // New users go to onboarding; returning users to their intended destination
+    router.replace(isNewUser ? '/onboarding' : decodeURIComponent(returnTo));
+  };
+
+  const handleGoogleSuccess = (user: AuthUser) => {
+    setSession(user);
+    const returnTo = searchParams.get('returnTo') ?? '/dashboard';
+    router.replace(decodeURIComponent(returnTo));
+  };
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // RENDER
+  // ─────────────────────────────────────────────────────────────────────────
+
+  return (
+    <div className="min-h-screen bg-[#0E1117] flex flex-col">
+
+      {/* Background grid */}
+      <div
+        className="fixed inset-0 pointer-events-none"
+        aria-hidden="true"
+        style={{
+          backgroundImage: `
+            linear-gradient(rgba(155,143,255,0.025) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(155,143,255,0.025) 1px, transparent 1px)
+          `,
+          backgroundSize: '40px 40px',
+        }}
+      />
+
+      {/* Violet glow at top */}
+      <div
+        className="fixed top-0 left-1/2 -translate-x-1/2 w-96 h-64 pointer-events-none"
+        aria-hidden="true"
+        style={{
+          background: 'radial-gradient(ellipse at top, rgba(124,92,252,0.12) 0%, transparent 70%)',
+        }}
+      />
+
+      {/* Main card — centred on desktop, fills screen on mobile */}
+      <main className="relative flex-1 flex flex-col items-center justify-center px-5 py-10">
+        <div className="w-full max-w-sm flex flex-col gap-8">
+
+          {/* ── Logo + heading ─────────────────────────────────────────── */}
+          <header className="flex flex-col items-center gap-4">
+            <Link
+              href="/"
+              className="flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded-lg"
+              aria-label="SafePune home"
+            >
+              <div className="w-10 h-10 rounded-2xl bg-violet-600 flex items-center justify-center shadow-lg shadow-violet-500/30">
+                <svg
+                  viewBox="0 0 24 24" fill="none" stroke="white"
+                  strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
+                  className="w-5 h-5"
+                  aria-hidden="true"
+                >
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                </svg>
+              </div>
+              <span className="text-xl font-bold font-display tracking-tight text-white">
+                Safe<span className="text-violet-400">Pune</span>
+              </span>
+            </Link>
+
+            {/* Step heading — updated via aria-live so screen readers announce changes */}
+            <div aria-live="polite" aria-atomic="true" className="text-center">
+              <h1 className="text-2xl font-bold tracking-tight text-white">
+                {step === 'phone' ? 'Welcome back' : 'Enter your OTP'}
+              </h1>
+              <p className="mt-1.5 text-sm text-gray-500 leading-relaxed">
+                {step === 'phone'
+                  ? 'Sign in with your Indian mobile number'
+                  : (
+                    <>
+                      We sent a 6-digit code to{' '}
+                      <span className="text-gray-300 font-mono">{phone}</span>
+                    </>
+                  )}
+              </p>
+            </div>
+          </header>
+
+          {/* ── Global error ───────────────────────────────────────────── */}
+          {globalError && <ErrorBanner message={globalError} />}
+
+          {/* ── Step content ───────────────────────────────────────────── */}
+          <section
+            aria-label={step === 'phone' ? 'Phone number entry' : 'OTP verification'}
+            className="flex flex-col gap-5"
+          >
+            {step === 'phone' ? (
+              <>
+                <PhoneStep onSuccess={handlePhoneSuccess} />
+
+                {/* Divider */}
+                <div className="flex items-center gap-3" aria-hidden="true">
+                  <div className="flex-1 h-px bg-white/[0.06]" />
+                  <span className="text-xs text-gray-600 font-medium">or</span>
+                  <div className="flex-1 h-px bg-white/[0.06]" />
+                </div>
+
+                {/* Google */}
+                <GoogleButton
+                  onSuccess={handleGoogleSuccess}
+                  onError={setGlobalError}
+                />
+              </>
+            ) : (
+              <OtpStep
+                phone={phone}
+                onSuccess={handleOtpSuccess}
+                onChangePhone={() => {
+                  setStep('phone');
+                  setGlobalError('');
+                }}
+              />
+            )}
+          </section>
+
+          {/* ── Progress dots ──────────────────────────────────────────── */}
+          <div
+            className="flex items-center justify-center gap-2"
+            role="progressbar"
+            aria-valuenow={step === 'phone' ? 1 : 2}
+            aria-valuemin={1}
+            aria-valuemax={2}
+            aria-label={`Step ${step === 'phone' ? 1 : 2} of 2`}
+          >
+            <div className={`h-1 rounded-full transition-all duration-300 ${step === 'phone' ? 'w-6 bg-violet-500' : 'w-2 bg-gray-700'}`} />
+            <div className={`h-1 rounded-full transition-all duration-300 ${step === 'otp'   ? 'w-6 bg-violet-500' : 'w-2 bg-gray-700'}`} />
+          </div>
+
+          {/* ── Footer links ───────────────────────────────────────────── */}
+          <footer className="text-center">
+            <p className="text-xs text-gray-600 leading-relaxed">
+              By continuing you agree to our{' '}
+              <Link href="/terms" className="text-gray-500 hover:text-gray-300 underline underline-offset-2 transition-colors">
+                Terms
+              </Link>
+              {' '}and{' '}
+              <Link href="/privacy" className="text-gray-500 hover:text-gray-300 underline underline-offset-2 transition-colors">
+                Privacy Policy
+              </Link>
+              . SafePune never shares your data.
+            </p>
+          </footer>
+
+        </div>
+      </main>
+    </div>
+  );
+}
