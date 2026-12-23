@@ -381,10 +381,12 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 -- ── Indexes — refresh_tokens ──────────────────────────────────────────────────
 
 -- TOKEN VALIDATION (hot path — called on every API request via cookie)
--- Partial index excludes expired and revoked tokens (the vast majority)
+-- Partial index excludes revoked tokens. Expiry can't be in the predicate:
+-- Postgres requires IMMUTABLE functions there and NOW() is not, so queries
+-- must filter `expires_at > NOW()` themselves.
 CREATE INDEX IF NOT EXISTS idx_rt_hash_active
     ON refresh_tokens (token_hash)
-    WHERE revoked_at IS NULL AND expires_at > NOW();
+    WHERE revoked_at IS NULL;
 
 -- REVOKE ALL SESSIONS: "Logout all devices" — find all active tokens for user
 CREATE INDEX IF NOT EXISTS idx_rt_user_active

@@ -182,10 +182,12 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+DROP TRIGGER IF EXISTS trg_report_pre_insert ON user_reports;
 CREATE TRIGGER trg_report_pre_insert
   BEFORE INSERT OR UPDATE OF lat, lng, occurred_at ON user_reports
   FOR EACH ROW EXECUTE FUNCTION trigger_report_pre_insert();
 
+DROP TRIGGER IF EXISTS trg_user_reports_updated_at ON user_reports;
 CREATE TRIGGER trg_user_reports_updated_at
   BEFORE UPDATE ON user_reports
   FOR EACH ROW EXECUTE FUNCTION trigger_set_updated_at();
@@ -213,6 +215,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+DROP TRIGGER IF EXISTS trg_report_notify_score ON user_reports;
 CREATE TRIGGER trg_report_notify_score
   AFTER INSERT OR UPDATE OF status ON user_reports
   FOR EACH ROW EXECUTE FUNCTION trigger_report_notify_score_engine();
@@ -262,6 +265,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+DROP TRIGGER IF EXISTS trg_sync_vote_counts ON report_votes;
 CREATE TRIGGER trg_sync_vote_counts
   AFTER INSERT OR UPDATE OR DELETE ON report_votes
   FOR EACH ROW EXECUTE FUNCTION trigger_sync_vote_counts();
@@ -329,9 +333,9 @@ INSERT INTO user_reports (
 
   -- Verified harassment report near FC Road (Priya Sharma)
   (
-    'rp000000-0000-0000-0000-000000000001',
-    'a1000000-0000-0000-0000-000000000006',
-    'lo000000-0000-0000-0000-000000000009',
+    'e0000000-0000-0000-0000-000000000001',
+    '00000000-0000-0000-0000-000000000005',
+    'a0000000-0000-0000-0000-000000000004',
     18.5210, 73.8415,
     ST_SetSRID(ST_MakePoint(73.8415, 18.5210), 4326),
     'harassment',
@@ -340,14 +344,14 @@ INSERT INTO user_reports (
     NOW() - INTERVAL '2 days' + INTERVAL '19 hours',
     FALSE,
     'verified',
-    'a1000000-0000-0000-0000-000000000002'
+    '00000000-0000-0000-0000-000000000001'
   ),
 
   -- Anonymous report — poor lighting in Wanowrie
   (
-    'rp000000-0000-0000-0000-000000000002',
+    'e0000000-0000-0000-0000-000000000002',
     NULL,
-    'lo000000-0000-0000-0000-000000000008',
+    NULL,
     18.4855, 73.8980,
     ST_SetSRID(ST_MakePoint(73.8980, 18.4855), 4326),
     'poor_lighting',
@@ -356,14 +360,14 @@ INSERT INTO user_reports (
     NOW() - INTERVAL '5 days',
     TRUE,
     'verified',
-    'a1000000-0000-0000-0000-000000000002'
+    '00000000-0000-0000-0000-000000000001'
   ),
 
   -- High-severity assault report — Budhwar Peth
   (
-    'rp000000-0000-0000-0000-000000000003',
-    'a1000000-0000-0000-0000-000000000007',
-    'lo000000-0000-0000-0000-000000000004',
+    'e0000000-0000-0000-0000-000000000003',
+    '00000000-0000-0000-0000-000000000006',
+    'a0000000-0000-0000-0000-000000000003',
     18.5162, 73.8555,
     ST_SetSRID(ST_MakePoint(73.8555, 18.5162), 4326),
     'assault',
@@ -372,14 +376,14 @@ INSERT INTO user_reports (
     NOW() - INTERVAL '1 day' + INTERVAL '21 hours',
     FALSE,
     'escalated',
-    'a1000000-0000-0000-0000-000000000002'
+    '00000000-0000-0000-0000-000000000001'
   ),
 
   -- Anonymous stalking report — Koregaon Park
   (
-    'rp000000-0000-0000-0000-000000000004',
+    'e0000000-0000-0000-0000-000000000004',
     NULL,
-    'lo000000-0000-0000-0000-000000000007',
+    'a0000000-0000-0000-0000-000000000005',
     18.5370, 73.8940,
     ST_SetSRID(ST_MakePoint(73.8940, 18.5370), 4326),
     'stalking',
@@ -393,9 +397,9 @@ INSERT INTO user_reports (
 
   -- Verified theft report — Hadapsar
   (
-    'rp000000-0000-0000-0000-000000000005',
-    'a1000000-0000-0000-0000-000000000008',
-    'lo000000-0000-0000-0000-000000000003',
+    'e0000000-0000-0000-0000-000000000005',
+    '00000000-0000-0000-0000-000000000007',
+    'a0000000-0000-0000-0000-000000000006',
     18.5085, 73.9255,
     ST_SetSRID(ST_MakePoint(73.9255, 18.5085), 4326),
     'theft',
@@ -404,14 +408,14 @@ INSERT INTO user_reports (
     NOW() - INTERVAL '3 days' + INTERVAL '15 hours',
     FALSE,
     'verified',
-    'a1000000-0000-0000-0000-000000000002'
+    '00000000-0000-0000-0000-000000000001'
   ),
 
   -- Suspicious activity — Vishrantwadi (night)
   (
-    'rp000000-0000-0000-0000-000000000006',
-    'a1000000-0000-0000-0000-000000000009',
-    'lo000000-0000-0000-0000-000000000010',
+    'e0000000-0000-0000-0000-000000000006',
+    '00000000-0000-0000-0000-000000000008',
+    NULL,
     18.5870, 73.9005,
     ST_SetSRID(ST_MakePoint(73.9005, 18.5870), 4326),
     'suspicious_activity',
@@ -425,9 +429,9 @@ INSERT INTO user_reports (
 
   -- Rejected report (spam / duplicate)
   (
-    'rp000000-0000-0000-0000-000000000007',
+    'e0000000-0000-0000-0000-000000000007',
     NULL,
-    'lo000000-0000-0000-0000-000000000001',
+    'a0000000-0000-0000-0000-000000000001',
     18.5310, 73.8440,
     ST_SetSRID(ST_MakePoint(73.8440, 18.5310), 4326),
     'harassment',
@@ -436,14 +440,14 @@ INSERT INTO user_reports (
     NOW() - INTERVAL '7 days',
     TRUE,
     'rejected',
-    'a1000000-0000-0000-0000-000000000002'
+    '00000000-0000-0000-0000-000000000001'
   ),
 
   -- Recent report — Kothrud (just submitted)
   (
-    'rp000000-0000-0000-0000-000000000008',
-    'a1000000-0000-0000-0000-000000000006',
-    'lo000000-0000-0000-0000-000000000002',
+    'e0000000-0000-0000-0000-000000000008',
+    '00000000-0000-0000-0000-000000000005',
+    'a0000000-0000-0000-0000-000000000002',
     18.5070, 73.8080,
     ST_SetSRID(ST_MakePoint(73.8080, 18.5070), 4326),
     'harassment',
@@ -459,9 +463,9 @@ ON CONFLICT (id) DO NOTHING;
 
 -- Sample votes on report 001
 INSERT INTO report_votes (report_id, voter_user_id, vote) VALUES
-  ('rp000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000007', 1),
-  ('rp000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000008',  1),
-  ('rp000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000005',  1)
+  ('e0000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000006', 1),
+  ('e0000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000007',  1),
+  ('e0000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000004',  1)
 ON CONFLICT ON CONSTRAINT uq_one_vote_per_user DO NOTHING;
 
 

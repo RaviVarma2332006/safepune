@@ -8,9 +8,13 @@
     "build": "turbo build",
     "dev": "turbo dev",
     "lint": "turbo lint",
-    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\""
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
+    "db:reset": "node scripts/db-reset.js reset",
+    "db:migrate": "node scripts/db-reset.js migrate",
+    "db:seed": "node scripts/db-reset.js seed"
   },
   "devDependencies": {
+    "pg": "^8.11.3",
     "prettier": "^3.0.0",
     "tsconfig-paths": "^4.2.0",
     "turbo": "^1.10.0"

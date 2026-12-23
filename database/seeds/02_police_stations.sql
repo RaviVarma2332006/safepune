@@ -134,7 +134,7 @@ INSERT INTO police_stations (
 ) VALUES
 
   (
-    'ps000001-0001-0001-0001-000000000001',
+    'c0000001-0001-0001-0001-000000000001',
     'Shivajinagar Police Station',
     'शिवाजीनगर पोलीस स्थानक',
     'PUN-SHV-01',
@@ -148,7 +148,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000002-0002-0002-0002-000000000002',
+    'c0000002-0002-0002-0002-000000000002',
     'Deccan Gymkhana Police Station',
     'डेक्कन जिमखाना पोलीस स्थानक',
     'PUN-DEC-01',
@@ -162,7 +162,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000003-0003-0003-0003-000000000003',
+    'c0000003-0003-0003-0003-000000000003',
     'Kothrud Police Station',
     'कोथरूड पोलीस स्थानक',
     'PUN-KOT-01',
@@ -176,7 +176,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000004-0004-0004-0004-000000000004',
+    'c0000004-0004-0004-0004-000000000004',
     'Bund Garden Police Station',
     'बंड गार्डन पोलीस स्थानक',
     'PUN-BGD-01',
@@ -190,7 +190,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000005-0005-0005-0005-000000000005',
+    'c0000005-0005-0005-0005-000000000005',
     'Vishrantwadi Police Station',
     'विश्रांतवाडी पोलीस स्थानक',
     'PUN-VSH-01',
@@ -204,7 +204,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000006-0006-0006-0006-000000000006',
+    'c0000006-0006-0006-0006-000000000006',
     'Hadapsar Police Station',
     'हडपसर पोलीस स्थानक',
     'PUN-HDP-01',
@@ -218,7 +218,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000007-0007-0007-0007-000000000007',
+    'c0000007-0007-0007-0007-000000000007',
     'Warje Malwadi Police Station',
     'वारजे मालवाडी पोलीस स्थानक',
     'PUN-WRJ-01',
@@ -232,7 +232,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000008-0008-0008-0008-000000000008',
+    'c0000008-0008-0008-0008-000000000008',
     'Yerwada Police Station',
     'येरवडा पोलीस स्थानक',
     'PUN-YER-01',
@@ -246,7 +246,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000009-0009-0009-0009-000000000009',
+    'c0000009-0009-0009-0009-000000000009',
     'Kondhwa Police Station',
     'कोंढवा पोलीस स्थानक',
     'PUN-KND-01',
@@ -260,7 +260,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000010-0010-0010-0010-000000000010',
+    'c0000010-0010-0010-0010-000000000010',
     'Aundh Police Station',
     'औंध पोलीस स्थानक',
     'PUN-AND-01',
@@ -274,7 +274,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000011-0011-0011-0011-000000000011',
+    'c0000011-0011-0011-0011-000000000011',
     'Wakad Police Station',
     'वाकड पोलीस स्थानक',
     'PUN-WKD-01',
@@ -288,7 +288,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000012-0012-0012-0012-000000000012',
+    'c0000012-0012-0012-0012-000000000012',
     'Viman Nagar Police Station',
     'विमाननगर पोलीस स्थानक',
     'PUN-VNR-01',
@@ -302,7 +302,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000013-0013-0013-0013-000000000013',
+    'c0000013-0013-0013-0013-000000000013',
     'Parvati Police Station',
     'पर्वती पोलीस स्थानक',
     'PUN-PRV-01',
@@ -316,7 +316,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000014-0014-0014-0014-000000000014',
+    'c0000014-0014-0014-0014-000000000014',
     'Bundgarden Cyber Police Station',
     'सायबर पोलीस स्थानक',
     'PUN-CYB-01',
@@ -330,7 +330,7 @@ INSERT INTO police_stations (
   ),
 
   (
-    'ps000015-0015-0015-0015-000000000015',
+    'c0000015-0015-0015-0015-000000000015',
     'Sinhagad Road Police Station',
     'सिंहगड रस्ता पोलीस स्थानक',
     'PUN-SNG-01',

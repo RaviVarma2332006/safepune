@@ -136,7 +136,7 @@ INSERT INTO hospitals (
 ) VALUES
 
   (
-    'h0000001-0001-0001-0001-000000000001',
+    'd0000001-0001-0001-0001-000000000001',
     'Sassoon General Hospital',
     'ससून सामान्य रुग्णालय',
     'government',
@@ -150,7 +150,7 @@ INSERT INTO hospitals (
   ),
 
   (
-    'h0000002-0002-0002-0002-000000000002',
+    'd0000002-0002-0002-0002-000000000002',
     'KEM Hospital',
     'के.ई.एम. रुग्णालय',
     'government',
@@ -164,7 +164,7 @@ INSERT INTO hospitals (
   ),
 
   (
-    'h0000003-0003-0003-0003-000000000003',
+    'd0000003-0003-0003-0003-000000000003',
     'Ruby Hall Clinic',
     'रुबी हॉल क्लिनिक',
     'private',
@@ -178,7 +178,7 @@ INSERT INTO hospitals (
   ),
 
   (
-    'h0000004-0004-0004-0004-000000000004',
+    'd0000004-0004-0004-0004-000000000004',
     'Jehangir Hospital',
     'जहांगीर रुग्णालय',
     'private',
@@ -192,7 +192,7 @@ INSERT INTO hospitals (
   ),
 
   (
-    'h0000005-0005-0005-0005-000000000005',
+    'd0000005-0005-0005-0005-000000000005',
     'Deenanath Mangeshkar Hospital',
     'दीनानाथ मंगेशकर रुग्णालय',
     'private',
@@ -205,22 +205,12 @@ INSERT INTO hospitals (
     450, NOW() - INTERVAL '10 days', 'nha_hfr'
   ),
 
-  (
-    'h0000006-0006-0006-0006-000000000006',
-    'Aditya Birla Memorial Hospital',
-    'आदित्य बिर्ला मेमोरियल रुग्णालय',
-    'private',
-    'Chinchwad, Near Pune - 411033',
-    'Wakad', 19,
-    18.6482, 73.7887,
-    ST_SetSRID(ST_MakePoint(73.7887, 18.6482), 4326),
-    '02071717171', '02071717000',
-    TRUE, TRUE, TRUE, TRUE, TRUE, FALSE,
-    600, NOW() - INTERVAL '25 days', 'nha_hfr'
-  ),
+  -- d0000006 (Aditya Birla Memorial Hospital, Chinchwad, lat 18.6482) removed:
+  -- it lies outside the Pune service bounds (lat 18.43–18.63) enforced by
+  -- hospitals_pune_bounds.
 
   (
-    'h0000007-0007-0007-0007-000000000007',
+    'd0000007-0007-0007-0007-000000000007',
     'Poona Hospital',
     'पूना रुग्णालय',
     'private',
@@ -234,7 +224,7 @@ INSERT INTO hospitals (
   ),
 
   (
-    'h0000008-0008-0008-0008-000000000008',
+    'd0000008-0008-0008-0008-000000000008',
     'Sanjeevan Hospital',
     'संजीवन रुग्णालय',
     'private',
@@ -248,7 +238,7 @@ INSERT INTO hospitals (
   ),
 
   (
-    'h0000009-0009-0009-0009-000000000009',
+    'd0000009-0009-0009-0009-000000000009',
     'Inlaks and Budhrani Hospital',
     'इनलॅक्स आणि बुधराणी रुग्णालय',
     'private',
@@ -262,7 +252,7 @@ INSERT INTO hospitals (
   ),
 
   (
-    'h0000010-0010-0010-0010-000000000010',
+    'd0000010-0010-0010-0010-000000000010',
     'Inamdar Multispeciality Hospital',
     'इनामदार मल्टिस्पेशालिटी रुग्णालय',
     'private',
@@ -276,7 +266,7 @@ INSERT INTO hospitals (
   ),
 
   (
-    'h0000011-0011-0011-0011-000000000011',
+    'd0000011-0011-0011-0011-000000000011',
     'Lokmanya Hospital',
     'लोकमान्य रुग्णालय',
     'private',
@@ -290,7 +280,7 @@ INSERT INTO hospitals (
   ),
 
   (
-    'h0000012-0012-0012-0012-000000000012',
+    'd0000012-0012-0012-0012-000000000012',
     'Yashwantrao Chavan Memorial Hospital',
     'यशवंतराव चव्हाण स्मृती रुग्णालय',
     'government',
@@ -304,7 +294,7 @@ INSERT INTO hospitals (
   ),
 
   (
-    'h0000013-0013-0013-0013-000000000013',
+    'd0000013-0013-0013-0013-000000000013',
     'Ratna Memorial Hospital',
     'रत्ना मेमोरियल रुग्णालय',
     'private',
@@ -318,7 +308,7 @@ INSERT INTO hospitals (
   ),
 
   (
-    'h0000014-0014-0014-0014-000000000014',
+    'd0000014-0014-0014-0014-000000000014',
     'Jupiter Hospital',
     'ज्युपिटर रुग्णालय',
     'private',
@@ -332,7 +322,7 @@ INSERT INTO hospitals (
   ),
 
   (
-    'h0000015-0015-0015-0015-000000000015',
+    'd0000015-0015-0015-0015-000000000015',
     'Bharati Hospital',
     'भारती रुग्णालय',
     'government',

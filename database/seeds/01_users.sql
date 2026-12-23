@@ -218,9 +218,10 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 );
 
 -- Token lookup during refresh flow
+-- (expires_at > NOW() can't be an index predicate: NOW() is not IMMUTABLE)
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_hash
   ON refresh_tokens (token_hash)
-  WHERE revoked_at IS NULL AND expires_at > NOW();
+  WHERE revoked_at IS NULL;
 
 -- Revoke all sessions for a user (logout all devices)
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id
