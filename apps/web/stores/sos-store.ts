@@ -57,7 +57,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { io, Socket } from 'socket.io-client';
-import type { SosAlertWireResponse } from '@/types/api.types';
+import type { SosAlert, SosStatusResponse, TriggerSosResponse } from '@/types/api.types';
 
 interface BatteryManager {
   readonly level: number;
@@ -328,15 +328,10 @@ export const useSosStore = create<SosStore>()(
 
           const { apiPost } = await import('@/lib/api-client');
 
-          const response = await apiPost<{
-            alert: {
-              id:                        string;
-              nearest_police_station_id: string | null;
-              triggered_at:              string;
-              contacts_notified:         SosContactNotificationStatus[];
-            };
-          }>('/sos', {
-            trigger_source: triggerSource,
+          // api-client sends this body as { trigger_source, lat, lng } and
+          // camelCases the response payload.
+          const response = await apiPost<TriggerSosResponse>('/sos', {
+            triggerSource,
             lat:            position.coords.latitude,
             lng:            position.coords.longitude,
           });
@@ -346,8 +341,8 @@ export const useSosStore = create<SosStore>()(
           set({
             activeAlertId:        alert.id,
             triggerStatus:        'active',
-            triggeredAt:          alert.triggered_at,
-            contactNotifications: alert.contacts_notified ?? [],
+            triggeredAt:          alert.triggeredAt,
+            contactNotifications: alert.contactsNotified ?? [],
             locationTrail:        [{
               lat:            position.coords.latitude,
               lng:            position.coords.longitude,
@@ -379,7 +374,7 @@ export const useSosStore = create<SosStore>()(
 
         try {
           const { apiPost } = await import('@/lib/api-client');
-          await apiPost<SosAlertWireResponse>(`/sos/${activeAlertId}/resolve`);
+          await apiPost<{ alert: SosAlert }>(`/sos/${activeAlertId}/resolve`);
 
           set({
             triggerStatus: 'resolved',
@@ -405,8 +400,8 @@ export const useSosStore = create<SosStore>()(
 
         try {
           const { apiPost } = await import('@/lib/api-client');
-          await apiPost<SosAlertWireResponse>(`/sos/${activeAlertId}/cancel`, {
-            cancelled_reason: reason ?? 'Cancelled by user',
+          await apiPost<{ alert: SosAlert }>(`/sos/${activeAlertId}/cancel`, {
+            cancelledReason: reason ?? 'Cancelled by user',
           });
 
           set({
@@ -654,13 +649,7 @@ export const useSosStore = create<SosStore>()(
         try {
           const { apiGet } = await import('@/lib/api-client');
 
-          const response = await apiGet<{
-            alert: {
-              status:            string;
-              contacts_notified: SosContactNotificationStatus[];
-              resolved_at:       string | null;
-            };
-          }>(`/sos/${activeAlertId}`);
+          const response = await apiGet<SosStatusResponse>(`/sos/${activeAlertId}`);
 
           const { alert } = response;
 
@@ -668,8 +657,8 @@ export const useSosStore = create<SosStore>()(
           if (alert.status === 'resolved' || alert.status === 'cancelled') {
             set({
               triggerStatus:        alert.status as SosTriggerStatus,
-              resolvedAt:           alert.resolved_at,
-              contactNotifications: alert.contacts_notified ?? [],
+              resolvedAt:           alert.resolvedAt,
+              contactNotifications: alert.contactsNotified ?? [],
             });
             return;
           }
@@ -677,7 +666,7 @@ export const useSosStore = create<SosStore>()(
           // Still active — reconnect
           set({
             triggerStatus:        alert.status as SosTriggerStatus,
-            contactNotifications: alert.contacts_notified ?? [],
+            contactNotifications: alert.contactsNotified ?? [],
           });
 
           get().connectSocket(activeAlertId, accessToken);

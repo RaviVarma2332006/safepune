@@ -19,7 +19,7 @@
  *
  * ON SUCCESS:
  *   - authStore.setSession(user) populates the Zustand store
- *   - router.replace() navigates to ?returnTo or /dashboard
+ *   - router.replace() navigates to a sanitised ?returnTo or /dashboard
  *   - The JWT httpOnly cookies were set by the API response
  *     (withCredentials: true in Axios)
  *
@@ -60,7 +60,8 @@ import {
 } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/auth-store';
 import type { AuthUser } from '@/stores/auth-store';
-import type { RequestOtpWireResponse } from '@/types/api.types';
+import type { RequestOtpResponse, VerifyOtpResponse } from '@/types/api.types';
+import { safeReturnTo } from '@/lib/auth-session';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — CONSTANTS
@@ -75,14 +76,6 @@ const PHONE_REGEX            = /^[6-9]\d{9}$/; // 10 digits, starts with 6–9
 // ─────────────────────────────────────────────────────────────────────────────
 
 type Step = 'phone' | 'otp';
-
-interface VerifyOtpResponse {
-  access_token:  string;
-  refresh_token: string;
-  expires_in:    number;
-  is_new_user:   boolean;
-  user:          AuthUser;
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 3 — SMALL SHARED COMPONENTS
@@ -193,7 +186,7 @@ function PhoneStep({ onSuccess }: PhoneStepProps) {
 
     setLoading(true);
     try {
-      await apiPost<RequestOtpWireResponse>('/auth/request-otp', { phone: `+91${cleaned}` });
+      await apiPost<RequestOtpResponse>('/auth/request-otp', { phone: `+91${cleaned}` });
       onSuccess(`+91${cleaned}`);
     } catch (err) {
       if (isApiError(err, 'RATE_LIMITED')) {
@@ -316,7 +309,7 @@ function OtpStep({ phone, onSuccess, onChangePhone }: OtpStepProps) {
         phone,
         otp,
       });
-      onSuccess(result.user, result.is_new_user);
+      onSuccess(result.user, result.isNewUser);
     } catch (err) {
       autoSubmitRef.current = false;
       setDigits(Array(OTP_LENGTH).fill(''));
@@ -406,7 +399,7 @@ function OtpStep({ phone, onSuccess, onChangePhone }: OtpStepProps) {
     setDigits(Array(OTP_LENGTH).fill(''));
     autoSubmitRef.current = false;
     try {
-      await apiPost<RequestOtpWireResponse>('/auth/request-otp', { phone });
+      await apiPost<RequestOtpResponse>('/auth/request-otp', { phone });
       setCooldown(RESEND_COOLDOWN_S);
       inputRefs.current[0]?.focus();
     } catch (err) {
@@ -561,7 +554,7 @@ function GoogleButton({ onSuccess, onError }: GoogleButtonProps) {
         }
         try {
           const result = await apiPost<VerifyOtpResponse>('/auth/google', {
-            id_token: response.credential,
+            idToken: response.credential,
           });
           onSuccess(result.user);
         } catch (err) {
@@ -633,8 +626,7 @@ function LoginPageContent() {
   // If already authenticated, skip login
   useEffect(() => {
     if (isAuth) {
-      const returnTo = searchParams.get('returnTo') ?? '/dashboard';
-      router.replace(decodeURIComponent(returnTo));
+      router.replace(safeReturnTo(searchParams.get('returnTo')));
     }
   }, [isAuth, router, searchParams]);
 
@@ -646,15 +638,15 @@ function LoginPageContent() {
 
   const handleOtpSuccess = (user: AuthUser, isNewUser: boolean) => {
     setSession(user);
-    const returnTo = searchParams.get('returnTo') ?? '/dashboard';
-    // New users go to onboarding; returning users to their intended destination
-    router.replace(isNewUser ? '/onboarding' : decodeURIComponent(returnTo));
+    // There is no /onboarding page yet (docs/api-contract.md D7): new and
+    // returning users both go to their intended destination.
+    if (isNewUser) console.info('[login] new account created');
+    router.replace(safeReturnTo(searchParams.get('returnTo')));
   };
 
   const handleGoogleSuccess = (user: AuthUser) => {
     setSession(user);
-    const returnTo = searchParams.get('returnTo') ?? '/dashboard';
-    router.replace(decodeURIComponent(returnTo));
+    router.replace(safeReturnTo(searchParams.get('returnTo')));
   };
 
   // ─────────────────────────────────────────────────────────────────────────

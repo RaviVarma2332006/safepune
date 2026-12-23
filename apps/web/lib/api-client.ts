@@ -8,15 +8,17 @@
  *
  * WHAT THIS FILE DOES:
  *   1. Creates an Axios instance pointed at NEXT_PUBLIC_API_URL
- *   2. Request interceptor: attaches X-Correlation-ID to every outgoing
- *      request so distributed traces can be assembled from browser console
- *      logs + API CloudWatch logs using the same ID
- *   3. Response interceptor — 401 handling:
- *        a. Calls POST /api/v1/auth/refresh (exactly once per 401, using a
- *           queue to prevent N concurrent requests all individually retrying)
- *        b. Retries the original request transparently if refresh succeeds
- *        c. Calls authStore.logout() and redirects to /login if refresh fails
- *           (expired session, revoked token, or reuse-detected)
+ *   2. Request interceptor: attaches X-Correlation-ID, and converts plain-object
+ *      bodies and query params camelCase → snake_case (lib/case.ts)
+ *   3. Response interceptor:
+ *        a. Converts the `data` payload snake_case → camelCase (envelope keys
+ *           and the `error` object are left as sent)
+ *        b. On 401 (non-auth endpoint, session hint present) calls
+ *           POST {NEXT_PUBLIC_API_URL}/v1/auth/refresh directly — one shared
+ *           in-flight promise for all concurrent 401s — and replays the
+ *           request once
+ *        c. If refresh fails: clears the auth store, and redirects to /login
+ *           only from pages that need a session (lib/auth-session.ts)
  *   4. Exports typed helper functions (get, post, patch, del) so callers
  *      never construct AxiosRequestConfig objects directly
  *
@@ -49,12 +51,20 @@
 'use client';
 
 import axios, {
-  AxiosError,
-  AxiosInstance,
-  AxiosRequestConfig,
-  AxiosResponse,
-  InternalAxiosRequestConfig,
+  type AxiosError,
+  type AxiosInstance,
+  type AxiosRequestConfig,
+  type AxiosResponse,
+  type InternalAxiosRequestConfig,
 } from 'axios';
+
+import { camelizeKeys, isConvertible, snakeizeKeys } from '@/lib/case';
+import {
+  clearSessionHint,
+  hasSessionHint,
+  isPublicPath,
+  markSessionActive,
+} from '@/lib/auth-session';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — TYPES
@@ -113,45 +123,40 @@ function generateCorrelationId(): string {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 3 — TOKEN REFRESH QUEUE
+// SECTION 3 — BASE URL + SHARED REFRESH (one in-flight refresh at a time)
 // ─────────────────────────────────────────────────────────────────────────────
 
+const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5000/api';
+
+/** Versioned API root, e.g. http://localhost:5000/api/v1 */
+const API_ROOT = `${BASE_URL}/v1`;
+
 /**
- * In-flight refresh promise. If non-null, a refresh is already in progress
- * and subsequent 401 handlers should await this rather than starting another.
+ * In-flight refresh promise. Every 401 that arrives while a refresh is
+ * running awaits this same promise instead of starting its own — a second
+ * refresh with the already-rotated token would trip the API's reuse
+ * detection and revoke every session.
  */
 let refreshPromise: Promise<void> | null = null;
 
 /**
- * Attempt to refresh the access token by calling the Next.js API route
- * POST /api/auth/refresh. That route sets a new httpOnly access_token cookie
- * and calls the backend at POST /api/v1/auth/refresh.
- *
- * Using the Next.js API route (same origin, no CORS) rather than calling
- * the Express backend directly ensures the cookie is set on the web app's
- * domain (e.g. safepune.in) rather than the API domain (api.safepune.in).
- *
- * Collapses concurrent calls — if `refreshPromise` is already set, returns
- * the in-flight promise. Sets `refreshPromise` to null on completion (both
- * success and failure) so the next 401 after a successful refresh starts
- * a fresh cycle.
+ * POST {API_ROOT}/auth/refresh directly against the API. The refresh_token
+ * cookie (path /api/v1/auth) is sent by the browser because of
+ * withCredentials; the response sets fresh access + refresh cookies.
+ * Uses bare axios (not `instance`) so this call never re-enters the 401
+ * interceptor.
  */
 function refreshAccessToken(): Promise<void> {
   if (refreshPromise) return refreshPromise;
 
   refreshPromise = axios
-    .post<ApiResponse<void>>(
-      '/api/auth/refresh',          // Next.js API route (same origin)
-      {},
-      { withCredentials: true },
-    )
-    .then(() => {
-      // The Next.js route set a new access_token cookie — subsequent requests
-      // will automatically include it. Nothing to do here.
+    .post<ApiResponse<unknown>>(`${API_ROOT}/auth/refresh`, {}, {
+      withCredentials: true,
+      timeout:         15_000,
+      headers:         { 'X-Correlation-ID': generateCorrelationId() },
     })
-    .catch((err) => {
-      // Propagate so the calling interceptor can redirect to /login
-      return Promise.reject(err);
+    .then(() => {
+      markSessionActive();
     })
     .finally(() => {
       refreshPromise = null;
@@ -164,113 +169,140 @@ function refreshAccessToken(): Promise<void> {
 // SECTION 4 — AXIOS INSTANCE
 // ─────────────────────────────────────────────────────────────────────────────
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5000/api';
-
 /**
  * The SafePune Axios instance.
  * All requests go through this — never use the global `axios` directly.
  */
 const instance: AxiosInstance = axios.create({
-  baseURL:         `${BASE_URL}/v1`,
+  baseURL:         API_ROOT,
   timeout:         15_000,           // 15-second global timeout
-  withCredentials: true,             // Send + receive httpOnly auth cookies
+  withCredentials: true,             // Send + receive httpOnly auth cookies on every request
   headers: {
     'Content-Type': 'application/json',
     'Accept':       'application/json',
   },
 });
 
+/** Auth endpoints: their 401s are real answers, never "please refresh". */
+const AUTH_ENDPOINTS = ['/auth/refresh', '/auth/verify-otp', '/auth/google', '/auth/request-otp', '/auth/logout'];
+
+/** Responses from these issue a fresh session (cookies set by the API). */
+const SESSION_ISSUING_ENDPOINTS = ['/auth/verify-otp', '/auth/google', '/auth/refresh'];
+
+function matchesEndpoint(url: string | undefined, endpoints: string[]): boolean {
+  if (!url) return false;
+  const path = url.split('?')[0];
+  return endpoints.some((e) => path === e || path.endsWith(e));
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 5 — REQUEST INTERCEPTOR
-// Attaches a fresh correlation ID to every outbound request.
+// Correlation ID + camelCase → snake_case for bodies and query params.
 // ─────────────────────────────────────────────────────────────────────────────
 
 instance.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     config.headers['X-Correlation-ID'] = generateCorrelationId();
+
+    // Only plain objects / arrays are converted. FormData, Blob, strings,
+    // URLSearchParams etc. pass through untouched (isConvertible = false).
+    if (isConvertible(config.data))   config.data   = snakeizeKeys(config.data);
+    if (isConvertible(config.params)) config.params = snakeizeKeys(config.params);
+
     return config;
   },
   (error) => Promise.reject(error),
 );
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 6 — RESPONSE INTERCEPTOR (401 handling + token refresh)
+// SECTION 6 — RESPONSE INTERCEPTOR
+// snake_case → camelCase on the `data` payload, session hint, 401 handling.
 // ─────────────────────────────────────────────────────────────────────────────
 
 instance.interceptors.response.use(
-  // ── Success path — pass through unchanged ────────────────────────────────
-  (response: AxiosResponse) => response,
+  // ── Success path ─────────────────────────────────────────────────────────
+  (response: AxiosResponse) => {
+    const body = response.data as ApiResponse | undefined;
+
+    // Convert only the payload. Envelope keys (success/data/error) and the
+    // error object (code, fields) keep their wire names.
+    if (body && typeof body === 'object' && 'data' in body && isConvertible(body.data)) {
+      body.data = camelizeKeys(body.data);
+    }
+
+    if (matchesEndpoint(response.config.url, SESSION_ISSUING_ENDPOINTS)) markSessionActive();
+    if (matchesEndpoint(response.config.url, ['/auth/logout']))         clearSessionHint();
+
+    return response;
+  },
 
   // ── Error path ────────────────────────────────────────────────────────────
   async (error: AxiosError<ApiResponse>) => {
     const originalConfig = error.config as RetryableAxiosRequestConfig | undefined;
 
-    // ── Non-401 errors: rethrow immediately ────────────────────────────────
-    if (!error.response || error.response.status !== 401) {
+    // Non-401 errors, and requests we can't replay: rethrow unchanged.
+    if (!originalConfig || error.response?.status !== 401) {
       return Promise.reject(error);
     }
 
-    // ── Guard: if this request was already retried once, don't loop ────────
-    if (originalConfig?._retried) {
-      // The retry also got a 401 — the session is genuinely dead.
+    // 401 from an auth endpoint is a real answer (wrong OTP, dead refresh…).
+    if (matchesEndpoint(originalConfig.url, AUTH_ENDPOINTS)) {
+      return Promise.reject(error);
+    }
+
+    // The replay after a successful refresh also got 401: session is dead.
+    if (originalConfig._retried) {
       handleSessionExpired();
       return Promise.reject(error);
     }
 
-    // ── Guard: don't intercept 401s FROM the refresh or login endpoints ────
-    // (those 401s are meaningful, not "please refresh your token")
-    const url = originalConfig?.url ?? '';
-    const isAuthEndpoint =
-      url.includes('/auth/refresh') ||
-      url.includes('/auth/verify-otp') ||
-      url.includes('/auth/google') ||
-      url.includes('/auth/request-otp');
-
-    if (isAuthEndpoint) {
+    // No session hint → the user was never logged in on this browser (or
+    // logged out). Don't call /refresh; the caller treats 401 as logged out.
+    if (!hasSessionHint()) {
       return Promise.reject(error);
     }
 
-    if (!originalConfig) {
-      return Promise.reject(error);
-    }
-
-    // ── Attempt token refresh (queue collapses concurrent attempts) ─────────
     try {
       await refreshAccessToken();
     } catch {
-      // Refresh itself failed (e.g. refresh token expired or reuse detected)
       handleSessionExpired();
       return Promise.reject(error);
     }
 
-    // ── Retry the original request once ────────────────────────────────────
+    // Replay once. The body was already snake-cased and the params too; the
+    // request interceptor is idempotent, so running it again is harmless.
     originalConfig._retried = true;
     return instance(originalConfig);
   },
 );
 
 /**
- * Handle a definitively expired or revoked session.
- * Clears Zustand auth state and redirects to /login.
+ * A session is definitively gone (refresh failed, or the replay was
+ * rejected). Clear the store and the hint; navigate to /login only when the
+ * current page actually needs a session — never from /login or another
+ * public page, so this can't loop.
  *
- * Imported lazily (inside the function) to avoid a module-initialisation
- * circular dependency: api-client.ts → auth-store.ts → api-client.ts.
+ * The store is imported lazily to avoid the module-initialisation cycle
+ * api-client.ts → auth-store.ts → api-client.ts.
  */
 function handleSessionExpired(): void {
-  // Dynamic import at call time — no circular dependency at module load
+  clearSessionHint();
+
   import('@/stores/auth-store')
     .then(({ useAuthStore }) => {
       useAuthStore.getState().clearSession();
     })
     .catch(() => {
-      // Store not available (SSR, test) — redirect is enough
+      // Store not available (SSR, test)
     });
 
-  // Redirect to login, preserving the intended destination for post-login redirect
-  if (typeof window !== 'undefined') {
-    const returnTo = encodeURIComponent(window.location.pathname + window.location.search);
-    window.location.href = `/login?returnTo=${returnTo}`;
-  }
+  if (typeof window === 'undefined') return;
+
+  const { pathname, search } = window.location;
+  if (isPublicPath(pathname)) return;
+
+  const returnTo = encodeURIComponent(pathname + search);
+  window.location.href = `/login?returnTo=${returnTo}`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -386,12 +418,12 @@ export function getApiErrorMessage(error: unknown): string {
 }
 
 /**
- * Extract the `fields` map from a 422 validation error, so form libraries
+ * Extract the `fields` map from a 400 validation error, so form libraries
  * (React Hook Form, etc.) can display per-field error messages without
  * parsing the full AxiosError.
  *
  * @param error Any caught error value
- * @returns     Map of field path → error message, or `{}` if not a 422
+ * @returns     Map of field path → error message (wire/snake_case names), or `{}`
  *
  * @example
  * } catch (err) {

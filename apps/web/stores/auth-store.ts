@@ -49,9 +49,21 @@
 
 'use client';
 
+import axios from 'axios';
 import { create } from 'zustand';
-import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
+import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import type { LogoutResponse } from '@/types/api.types';
+import { clearSessionHint } from '@/lib/auth-session';
+
+/** GET /api/v1/users/me — `data` payload (keys camelCased by api-client). */
+interface MeResponse {
+  user: AuthUser;
+}
+
+/** A persisted profile is only trusted if it has the fields the UI needs. */
+function isCompleteProfile(user: AuthUser | null | undefined): user is AuthUser {
+  return !!user && typeof user.id === 'string' && typeof user.fullName === 'string' && typeof user.role === 'string';
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — TYPES
@@ -281,8 +293,8 @@ export const useAuthStore = create<AuthStore>()(
       initializeAuth: async (force = false) => {
         const { isAuthenticated, user, isLoading } = get();
 
-        // Idempotency: already hydrated and not forced
-        if (isAuthenticated && user && !force) return;
+        // Idempotency: already hydrated with a usable profile and not forced
+        if (isAuthenticated && isCompleteProfile(user) && !force) return;
 
         // Guard against concurrent calls
         if (isLoading) return;
@@ -294,7 +306,11 @@ export const useAuthStore = create<AuthStore>()(
           // api-client.ts → auth-store.ts → api-client.ts
           const { apiGet } = await import('@/lib/api-client');
 
-          const profile = await apiGet<AuthUser>('/users/me');
+          const { user: profile } = await apiGet<MeResponse>('/users/me');
+
+          if (!isCompleteProfile(profile)) {
+            throw new Error('GET /users/me returned an unexpected shape');
+          }
 
           set({
             user:            profile,
@@ -306,9 +322,12 @@ export const useAuthStore = create<AuthStore>()(
           // 401 means the cookie is missing/expired — not logged in
           // Any other error (network failure, 5xx) leaves the user in the
           // current state and records the error for debugging
-          const { isApiError: checkCode } = await import('@/lib/api-client');
+          const isUnauthorized = axios.isAxiosError(err) && err.response?.status === 401;
 
-          if (checkCode(err, 'MISSING_TOKEN') || checkCode(err, 'TOKEN_EXPIRED') || checkCode(err, 'INVALID_TOKEN')) {
+          if (isUnauthorized) {
+            // Logged out (no cookie, expired, or refresh failed) — a normal
+            // state, not an error screen.
+            clearSessionHint();
             set({
               user:            null,
               isAuthenticated: false,
@@ -335,23 +354,16 @@ export const useAuthStore = create<AuthStore>()(
 
           // 1. Tell the server to revoke the refresh token.
           //    The server also clears the httpOnly cookies on this response.
-          await apiPost<LogoutResponse>('/auth/logout', { all_devices: allDevices });
+          await apiPost<LogoutResponse>('/auth/logout', { allDevices });
         } catch {
           // If the API call fails (network error, already logged out on server),
           // we still proceed with the client-side cleanup — a broken server
           // logout should not trap the user in an authenticated state.
         }
 
-        // 2. Clear the Next.js API route cookies (belt-and-suspenders).
-        //    This calls the same route used by api-client.ts's refresh flow.
-        try {
-          await fetch('/api/auth/logout', {
-            method:      'POST',
-            credentials: 'include',
-          });
-        } catch {
-          // Non-fatal
-        }
+        // 2. Forget the session hint even if the API call failed, so no
+        //    refresh is attempted for this browser until the next login.
+        clearSessionHint();
 
         // 3. Clear Zustand state
         set({
@@ -399,16 +411,18 @@ export const useAuthStore = create<AuthStore>()(
        * persisted value and start fresh rather than crashing on the
        * schema mismatch.
        */
-      version: 1,
+      version: 2,
 
       /**
        * Migration function called when the stored version < current version.
        * Add a case for each version bump.
        */
       migrate: (persisted, version) => {
-        if (version === 0) {
-          // v0 → v1: no structural changes yet — return as-is
-          return persisted as AuthPersistedState;
+        if (version < 2) {
+          // v1 stored the whole /users/me payload ({ user: {...} }) as the
+          // user, so fullName/role were missing. Drop it; initializeAuth
+          // refetches the profile.
+          return { user: null, isAuthenticated: false };
         }
         return persisted as AuthPersistedState;
       },

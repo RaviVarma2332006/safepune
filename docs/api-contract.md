@@ -247,6 +247,23 @@ Request and response fields are given in **wire (snake)** form. "Casing OK?" com
 
 ---
 
+## Decisions taken (2026-12-23)
+
+| # | Decision | Status |
+|---|---|---|
+| D1 | Backend stays snake_case. `lib/api-client.ts` converts request bodies and params camel→snake and response `data` snake→camel (`lib/case.ts`). Keys already camelCase (the auth `user` object) pass through; **`toProfile` is not changed**. | done |
+| D2 | Socket auth reads the `access_token` cookie from the handshake. | SOS task |
+| D3 | Score at a point = the nearest seeded location within a cutoff, returning `distance_m`. A single `GET /scores` handles both `lat,lng` and `location_id`. | maps task |
+| D4 | Scores, alternatives and routes are public. `/users/*`, `/sos/*` and `POST /reports` need a session. While `NEXT_PUBLIC_REQUIRE_AUTH≠true`, a dead session never redirects from `/`, `/login`, `/dashboard`, `/search`, `/routes`, `/heatmap` or `/location/*` (`lib/auth-session.ts`). | client side done |
+| D5 | Next.js `/api/auth/{callback,logout}` removed; the client refreshes directly at `${API}/v1/auth/refresh`. | done |
+| D6 | Socket payloads stay camelCase. | SOS task |
+| D7 | New users land on `returnTo` or `/dashboard` (no `/onboarding`). | done |
+| D8 | The dashboard bottom sheet links to `/location/:id` using the `location_id` from D3. | maps task |
+| D9 | Migration 011: `cancelled` added to `sos_status`, plus the listed `sos_alerts` columns and a `sos_location_pings` table. | SOS task |
+| D10 | Report coordinates come from `?lat&lng`, else GPS. Nullable `location_text`; `occurred_at` defaults to now; login is required (`is_anonymous` hides the identity). | reports task |
+| D11 | `weight` comes from `FACTOR_WEIGHTS_DAY`/`_NIGHT`, and `normalised_value = contribution / (weight × 100)`; the snake factor keys are as listed. | maps task |
+| D12 | Search moves to server-side `GET /maps/search` plus `POST /maps/geocode`. | routes/maps task |
+
 ## Decisions I need from the owner
 
 - **D1 – Casing of nested domain objects.** The backend currently documents token fields as snake and domain objects as camel (`auth.controller.ts:24-31`), and the user profile is sent camel. My recommendation is all-snake on the wire plus the frontend interceptor (section 6). This changes the `user` object in `verify-otp`, `google` and `/users/me`. Confirm all-snake, or keep the mixed style and drop the interceptor idea.
