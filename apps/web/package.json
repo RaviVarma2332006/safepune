@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
+    "typecheck": "tsc --noEmit",
     "check:case": "node --no-warnings scripts/check-case.mjs",
     "check:auth-flow": "node --no-warnings scripts/check-auth-flow.mjs"
   },

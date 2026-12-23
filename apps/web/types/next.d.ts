@@ -503,69 +503,6 @@ interface CodeResponse {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * lib/googleMaps.js is a plain JavaScript file (not TypeScript) that
- * exports helper functions and constants. This stub gives consumers
- * type-safe imports without requiring the file to be converted to .ts.
- */
-declare module '@/lib/googleMaps' {
-  import type { MapStyleRule } from '@/types/maps.types';
-
-  /** Load the Google Maps JS API. Returns the global `google` namespace. */
-  export function loadGoogleMaps(): Promise<typeof window.google>;
-
-  /** SafePune dark obsidian map style — 17 rules */
-  export const SAFEPUNE_MAP_STYLE: MapStyleRule[];
-
-  /** Pune city centre: { lat: 18.5204, lng: 73.8567 } */
-  export const PUNE_CENTER: { lat: number; lng: number };
-
-  /** Pune city bounding box */
-  export const PUNE_BOUNDS: {
-    north: number;
-    south: number;
-    east:  number;
-    west:  number;
-  };
-
-  /** Default map zoom level */
-  export const DEFAULT_ZOOM: number;
-
-  /** Map a score to its brand hex colour */
-  export function scoreToColor(score: number): string;
-
-  /** Map a score to its category label */
-  export function scoreToCategory(score: number): string;
-
-  /** Map a score to a translucent glow rgba() string */
-  export function scoreToGlowColor(score: number): string;
-
-  /** Generate a SVG data-URI for a score bubble marker */
-  export function createScoreMarkerIcon(
-    score:    number,
-    selected: boolean,
-    showText: boolean,
-    size:     number,
-  ): string;
-
-  /** Generate a SVG data-URI for a police station marker */
-  export function createPoliceMarkerIcon(
-    size:       number,
-    hasBadge:   boolean,
-    selected:   boolean,
-  ): string;
-
-  /** Generate a SVG data-URI for a hospital marker */
-  export function createHospitalMarkerIcon(
-    size:       number,
-    hasBadge:   boolean,
-    selected:   boolean,
-  ): string;
-
-  /** SafePune heatmap gradient array */
-  export const HEATMAP_GRADIENT: string[];
-}
-
-/**
  * ngeohash — small geohash library used by lib/utils.ts.
  * The package has no @types entry.
  */

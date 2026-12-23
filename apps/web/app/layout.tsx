@@ -34,10 +34,27 @@ export const metadata: Metadata = {
   description:
     'Real-time safety scores, crime heatmaps, and one-tap SOS for women in Pune, Maharashtra.',
   manifest: '/manifest.json',
+  applicationName: 'SafePune',
+  icons: {
+    icon: [
+      { url: '/favicon.ico', sizes: '16x16 32x32 48x48' },
+      { url: '/logo.svg', type: 'image/svg+xml' },
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+    ],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
+  // `capable: false` on purpose: Next 14 defaults it to true and then renders
+  // the deprecated apple-mobile-web-app-capable tag. The standard
+  // mobile-web-app-capable tag is added under `other`; iOS 16.4+ reads
+  // display: standalone from the manifest. Title and status-bar style are
+  // still used by iOS when launched from the home screen.
   appleWebApp: {
-    capable:        true,
+    capable:        false,
     statusBarStyle: 'black-translucent',
     title:          'SafePune',
+  },
+  other: {
+    'mobile-web-app-capable': 'yes',
   },
 };
 

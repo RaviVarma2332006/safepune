@@ -9,6 +9,12 @@ Monorepo: npm workspaces + turbo. `apps/api` (Express + TypeScript, PostgreSQL/P
 - Never run `npm run build` for the web app while its dev server is up (it overwrites `.next`). Build into another folder: `NEXT_DIST_DIR=.next-build npm run build -w safepune-web`. Before starting any server, check who listens on :5000 / :3000 and reuse the running one.
 - Env files are git-ignored. Variable names are documented in `apps/api/.env.example` and `apps/web/.env.example`; keep them in step with `apps/api/src/lib/env.ts` and the `process.env.*` reads in `apps/web`.
 
+- `npm run check` = both typechecks + API tests (needs Docker up). `npm run preflight` (`scripts/preflight.js`) = pre-demo PASS/FAIL checks against the running stack; keep it in step with the demo script in `README.md`.
+
+## PWA
+- `apps/web/public/sw.js` registers in production only (dev actively unregisters it). It caches only `/offline` and static assets (`/_next/static`, icons, manifest) in a versioned cache: bump `CACHE_VERSION` when changing it. Never cache `/api`, RSC/`_next/data` responses or page HTML; failed navigations get `/offline`.
+- Icons in `public/icons`, `apple-touch-icon.png` and `favicon.ico` are generated from `public/logo.svg` with a one-off sharp script run via npx. Don't add sharp as a dependency. `manifest.json` must list only files that exist.
+
 ## Google Maps
 - Exactly one script loader: the one in `apps/web/components/map/MapCanvas.tsx`. Don't add another loader, `<Script>` tag or loader library.
 - Don't use `loading=async` in the script URL.

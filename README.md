@@ -1,0 +1,141 @@
+# SafePune
+
+SafePune is a women-safety web app for Pune. It shows a safety score for any point on the map. The score is built from crime records, police stations, hospitals, street lighting and the time of day. The app also has a crime heatmap with filters, place search, and safe-route suggestions that rank walking, two-wheeler or driving routes by how safe they are. Users can file incident reports from the map.
+
+Signed-in users also get an SOS flow. It sends an alert with the user's live location to their trusted contacts and keeps updating that location until the user resolves the alert. The app is a mobile-first PWA: it can be installed, it has an offline page with a one-tap "Call 112" button, and its map pages are public so they can be used without logging in.
+
+## Architecture
+
+```
+ Browser (Next.js 14 PWA, :3000)
+   │  Google Maps JS (libraries=geometry) for the map only
+   │  REST + cookies (access_token / refresh_token, httpOnly)   Socket.IO (SOS updates)
+   ▼
+ API (Express + TypeScript, :5000, /api/v1/*)
+   │  routes → controllers (Zod) → services → repositories (SQL)
+   ├── PostgreSQL 15 + PostGIS   (docker: safepune-db, :5432)
+   ├── Redis                     (docker: safepune-redis, :6379; rate limits, OTP, cache, token denylist)
+   └── outbound: Photon / Nominatim (search), Valhalla (routing), SMS (console in dev)
+```
+
+- `apps/api`: Express API. The safety-score algorithm is in `src/lib/safetyScore.ts`.
+- `apps/web`: Next.js App Router frontend.
+- `database/migrations`, `database/seeds`: plain SQL, applied in filename order by `scripts/db-reset.js`.
+- `docs/api-contract.md`: the API contract (endpoints, envelopes, error codes).
+
+## Prerequisites
+
+- Node.js 18 or newer (`engines` in `package.json`; developed on Node 24). npm 10.
+- Docker Desktop, for Postgres/PostGIS and Redis.
+- Optional: a Google Maps JavaScript API key for the map tiles (see Known limitations).
+
+## Setup from a fresh clone
+
+```bash
+cp apps/api/.env.example apps/api/.env
+cp apps/web/.env.example apps/web/.env.local
+# edit apps/api/.env: set JWT_SECRET to a random value of at least 32 characters, e.g.
+#   node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+# edit apps/web/.env.local: set NEXT_PUBLIC_GOOGLE_MAPS_KEY
+
+docker compose up -d        # starts safepune-db and safepune-redis
+npm install
+npm run db:reset            # drops the public schema, runs all migrations and seeds
+```
+
+Database scripts (root):
+
+| Command | What it does |
+|---|---|
+| `npm run db:reset` | Drop and recreate the schema, then migrate and seed (destroys local data) |
+| `npm run db:migrate` | Apply pending files from `database/migrations` |
+| `npm run db:seed` | Apply pending files from `database/seeds` |
+
+## Run
+
+```bash
+npm run dev                 # turbo: API and web together
+```
+
+| What | URL |
+|---|---|
+| Web app | http://localhost:3000 (start page `/dashboard`) |
+| API | http://localhost:5000/api/v1 |
+| API health | http://localhost:5000/health |
+| Postgres | localhost:5432 (postgres / postgres, database `safepune`) |
+| Redis | localhost:6379 |
+
+Before a demo, run `npm run preflight`. It checks the Docker containers, Redis, API health, the web app, seed data counts, scores, heatmap, search, routes, and that no SOS alert is still open. It prints PASS or FAIL per line with a fix hint and exits 1 on any failure.
+
+## Demo accounts and OTP login
+
+Login is by phone number and a one-time code. In development `SMS_PROVIDER=console`, so no SMS is sent: the code is printed in a boxed "SMS (SMS_PROVIDER=console, not actually sent)" block in the API terminal (the `npm run dev` output). The API rate-limits OTP requests per phone, with a 60-second cooldown between codes, so don't request codes in a fast loop.
+
+| Phone | Name | Role | Notes |
+|---|---|---|---|
+| +91 99000 00001 | Arjun Desai | super_admin | |
+| +91 99000 00002 | Supriya Patil | city_admin | |
+| +91 99000 00003 | Rahul Joshi | moderator | |
+| +91 99000 00004 | Meera Kulkarni | ngo_partner | |
+| +91 99000 00005 | Priya Sharma | verifier | |
+| +91 99000 00006 | Ananya Nair | user | 3 trusted contacts (best for the SOS demo) |
+| +91 99000 00007 | Kavita Thorat | user | 2 trusted contacts |
+| +91 99000 00008 | Sneha Wagh | user | |
+
+Only `/sos` and `/profile` require a login. The map pages (`/dashboard`, `/search`, `/routes`, `/heatmap`, `/location/*`, `/report`) are public.
+
+## Demo script
+
+1. **Login.** Open http://localhost:3000/login, enter `9900000006` after the +91 prefix (Ananya), copy the code from the API terminal, and verify it. You land on the dashboard.
+2. **Score.** Tap anywhere on the map (for example near Budhwar Peth). A safety score with its risk band and breakdown appears.
+3. **Heatmap.** Open the heatmap and switch the filter chips (All, Harassment, Assault, Theft, Stalking). The points reload from `GET /maps/heatmap?type=...`.
+4. **Safe route.** Open Routes, choose Kothrud to Shivajinagar, walking. Two or more routes appear, ranked by safety, with the safest one highlighted.
+5. **Report.** Open Report, pick the incident type and severity, set the place on the map, add a description, and submit. The report is stored as a user report.
+6. **SOS.** Open `/sos` and trigger an alert. The API terminal prints one console SMS block per trusted contact, with a Google Maps link to the location. Resolve the alert afterwards: `npm run preflight` fails while an SOS alert is open for a demo user.
+
+## Environment variables
+
+Every variable is listed with a comment in [apps/api/.env.example](apps/api/.env.example) and [apps/web/.env.example](apps/web/.env.example). The API validates its environment at startup (`apps/api/src/lib/env.ts`) and refuses to start with a missing or invalid value.
+
+| Variable | Where | Purpose |
+|---|---|---|
+| `DATABASE_URL`, `REDIS_URL` | api | Postgres and Redis connections (defaults match `docker-compose.yml`) |
+| `JWT_SECRET` | api | Token signing secret, at least 32 characters |
+| `CORS_ORIGINS` | api | Allowed web origins (`http://localhost:3000`) |
+| `SMS_PROVIDER` | api | `console` in development, `sns` in production |
+| `ROUTING_PROVIDER` | api | `osm` (public Valhalla, default) or `google` (Routes API, needs billing) |
+| `GEOCODER_USER_AGENT` | api | User-Agent sent to Photon/Nominatim |
+| `NEXT_PUBLIC_API_URL` | web | API base URL (`http://localhost:5000/api`) |
+| `NEXT_PUBLIC_GOOGLE_MAPS_KEY` | web | Browser key for the Maps JavaScript API |
+
+Restart `npm run dev` after changing an env file. `NEXT_PUBLIC_*` values are inlined at build time.
+
+## Testing
+
+| Command | What it runs |
+|---|---|
+| `npm run check` | API `tsc --noEmit`, web `tsc --noEmit`, then the API Jest tests |
+| `npm test -w safepune-api` | API Jest tests only (the auth hardening suite needs Docker; `SKIP_DB_TESTS=1` skips it) |
+| `npm run check:case -w safepune-web` | Self-check of the snake_case/camelCase conversion (needs Node 22.18 or newer) |
+| `npm run preflight` | Pre-demo checks against the running stack |
+| `NEXT_DIST_DIR=.next-build npm run build -w safepune-web` | Production web build into a separate folder, safe while the dev server runs |
+
+Web linting is not configured: there is no ESLint config, so `next lint` would only prompt to create one.
+
+## Known limitations
+
+- **Maps watermark.** Without billing on the Google Cloud project, the map shows a "for development purposes only" watermark.
+- **Sample data.** The crime and heatmap data is synthetic: 558 generated incidents plus a few hand-written seed records. It is not real Pune police data, and the scores are only as good as this data.
+- **Public routing and search servers.** Routing uses the public Valhalla server, and search uses the public Photon and Nominatim instances. They have fair-use limits and are not meant for production traffic. The Google Routes provider exists but needs billing.
+- **SMS.** In development, SMS messages (OTP codes and SOS alerts) are printed to the API console and not sent.
+- **No push notifications.** There is no FCM or web push; SOS contacts are reached by SMS only.
+- **No media upload.** Reports are text and location only, with no photos or audio.
+- **No moderation UI.** User reports are stored without a moderation screen; the moderator roles exist in the data but have no UI.
+- **Stale fallback scores.** When live scoring fails, the API falls back to stored scores, which can be out of date.
+- **No onboarding.** New users go straight to the app; there is no `/onboarding` page.
+- **Offline.** The service worker only caches the offline page and static assets. The map, scores and SOS need a network connection; the offline page offers "Call 112" instead.
+
+## More
+
+- API contract: [docs/api-contract.md](docs/api-contract.md)
+- Working rules for this repo: [CLAUDE.md](CLAUDE.md)

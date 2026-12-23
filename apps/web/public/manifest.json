@@ -1,24 +1,21 @@
 {
-  "name": "SafePune — Women's Safety Intelligence",
+  "name": "SafePune",
   "short_name": "SafePune",
-  "description": "Real-time safety scores, crime heatmaps, and one-tap SOS for women in Pune, Maharashtra.",
-
+  "description": "Real-time safety scores, crime heatmaps, safe routes and one-tap SOS for women in Pune, Maharashtra.",
   "id": "/",
-  "start_url": "/dashboard?source=pwa",
+  "start_url": "/dashboard",
   "scope": "/",
-
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait-primary",
-
   "background_color": "#0E1117",
   "theme_color": "#0E1117",
-
   "lang": "en-IN",
   "dir": "ltr",
-
-  "categories": ["safety", "navigation", "lifestyle", "social"],
-
+  "categories": [
+    "safety",
+    "navigation",
+    "lifestyle"
+  ],
   "icons": [
     {
       "src": "/icons/icon-72.png",
@@ -79,109 +76,33 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
-    },
-    {
-      "src": "/icons/icon-monochrome.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "monochrome"
     }
   ],
-
-  "screenshots": [
-    {
-      "src": "/screenshots/dashboard-mobile.png",
-      "sizes": "1080x2340",
-      "type": "image/png",
-      "form_factor": "narrow",
-      "label": "Live safety score map of Pune"
-    },
-    {
-      "src": "/screenshots/sos-mobile.png",
-      "sizes": "1080x2340",
-      "type": "image/png",
-      "form_factor": "narrow",
-      "label": "One-tap SOS emergency screen"
-    },
-    {
-      "src": "/screenshots/heatmap-mobile.png",
-      "sizes": "1080x2340",
-      "type": "image/png",
-      "form_factor": "narrow",
-      "label": "Crime heatmap across Pune wards"
-    },
-    {
-      "src": "/screenshots/dashboard-desktop.png",
-      "sizes": "1920x1080",
-      "type": "image/png",
-      "form_factor": "wide",
-      "label": "SafePune dashboard on desktop"
-    }
-  ],
-
   "shortcuts": [
     {
       "name": "Trigger SOS",
       "short_name": "SOS",
-      "description": "Open the emergency SOS screen immediately",
-      "url": "/sos?source=shortcut",
-      "icons": [
-        {
-          "src": "/icons/shortcut-sos.png",
-          "sizes": "96x96",
-          "type": "image/png"
-        }
-      ]
+      "description": "Open the emergency SOS screen",
+      "url": "/sos?source=shortcut"
     },
     {
       "name": "Search a location",
       "short_name": "Search",
-      "description": "Check the safety score of any Pune location",
-      "url": "/search?source=shortcut",
-      "icons": [
-        {
-          "src": "/icons/shortcut-search.png",
-          "sizes": "96x96",
-          "type": "image/png"
-        }
-      ]
+      "description": "Check the safety score of a Pune location",
+      "url": "/search?source=shortcut"
     },
     {
-      "name": "Crime heatmap",
-      "short_name": "Heatmap",
-      "description": "View the live crime density heatmap",
-      "url": "/heatmap?source=shortcut",
-      "icons": [
-        {
-          "src": "/icons/shortcut-heatmap.png",
-          "sizes": "96x96",
-          "type": "image/png"
-        }
-      ]
+      "name": "Safe route",
+      "short_name": "Route",
+      "description": "Compare routes by safety score",
+      "url": "/routes?source=shortcut"
     },
     {
       "name": "Report an incident",
       "short_name": "Report",
-      "description": "Submit an anonymous incident report",
-      "url": "/report?source=shortcut",
-      "icons": [
-        {
-          "src": "/icons/shortcut-report.png",
-          "sizes": "96x96",
-          "type": "image/png"
-        }
-      ]
+      "description": "Submit an incident report",
+      "url": "/report?source=shortcut"
     }
   ],
-
-  "related_applications": [],
-  "prefer_related_applications": false,
-
-  "edge_side_panel": {
-    "preferred_width": 420
-  },
-
-  "launch_handler": {
-    "client_mode": "focus-existing"
-  }
+  "prefer_related_applications": false
 }
