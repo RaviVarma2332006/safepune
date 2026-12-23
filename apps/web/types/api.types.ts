@@ -520,7 +520,13 @@ export interface RouteSuggestResponse {
 // SECTION 9 — SOS
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** SOS alert lifecycle status — mirrors the sos_status PostgreSQL ENUM */
+/**
+ * SOS alert lifecycle status — mirrors the sos_alert_status ENUM (migration 012).
+ *   active     live; pings accepted
+ *   resolving  reserved: responder acknowledged, still live (nothing sets it yet)
+ *   resolved   user tapped "I'm safe" (or an admin closed it) — terminal
+ *   cancelled  user cancelled a false trigger — terminal
+ */
 export type SosStatus =
   | 'active'
   | 'resolving'
@@ -535,42 +541,55 @@ export type SosTriggerSource =
   | 'widget'
   | 'auto_checkin_miss';
 
-/** A contact notification record stored in sos_alerts.contacts_notified */
+/** One entry of sos_alerts.contacts_notified (one SMS to one contact). */
 export interface SosContactNotification {
-  contactId:    string;
-  contactPhone: string;
-  channel:      'sms' | 'push' | 'call';
-  notifiedAt:   string; // ISO 8601
-  delivered:    boolean;
+  contactId: string;
+  name:      string;
+  channel:   'sms';
+  /** alert = the SOS itself; resolved / cancelled = the follow-up message. */
+  kind:      'alert' | 'resolved' | 'cancelled';
+  status:    'sent' | 'failed';
+  error?:    string | null;
+  at:        string; // ISO 8601
 }
 
-/** A full SOS alert as returned by the API */
+export interface SosNearestPoliceStation {
+  id:           string;
+  name:         string;
+  phonePrimary: string;
+  distanceM:    number;
+}
+
+/** A full SOS alert as returned by the API (camelCase after api-client). */
 export interface SosAlert {
-  id:                     string;
-  userId:                 string;
-  status:                 SosStatus;
-  triggerSource:          SosTriggerSource;
-  initialLat:             number;
-  initialLng:             number;
-  lastLat:                number;
-  lastLng:                number;
-  nearestPoliceStationId: string | null;
-  contactsNotified:       SosContactNotification[];
-  triggeredAt:            string; // ISO 8601
-  resolvedAt:             string | null;
-  resolvedBy:             string | null;
-  cancelledReason:        string | null;
-  createdAt:              string;
-  updatedAt:              string;
+  id:                   string;
+  userId:               string;
+  status:               SosStatus;
+  triggerSource:        SosTriggerSource;
+  initialLat:           number;
+  initialLng:           number;
+  lastLat:              number;
+  lastLng:              number;
+  lastPingAt:           string | null;
+  nearestPoliceStation: SosNearestPoliceStation | null;
+  contactsNotified:     SosContactNotification[];
+  triggeredAt:          string; // ISO 8601
+  resolvedAt:           string | null;
+  resolvedBy:           string | null;
+  cancelledAt:          string | null;
+  cancelledReason:      string | null;
+  updatedAt:            string;
 }
 
-/** A single location ping from the SOS trail */
+/** A single location ping from the SOS trail (REST shape). */
 export interface SosLocationPing {
-  lat:            number;
-  lng:            number;
-  accuracyMeters: number | null;
-  batteryLevel:   number | null;
-  recordedAt:     string; // ISO 8601
+  lat:          number;
+  lng:          number;
+  accuracyM:    number | null;
+  speedMps:     number | null;
+  headingDeg:   number | null;
+  batteryLevel: number | null;
+  recordedAt:   string; // ISO 8601
 }
 
 /** POST /api/v1/sos — request body */
@@ -580,48 +599,45 @@ export interface TriggerSosRequest {
   lng:           number;
 }
 
-/** POST /api/v1/sos — response */
+/** POST /api/v1/sos — 201 data, and the `data` of the 409 SOS_ALREADY_ACTIVE error. */
 export interface TriggerSosResponse {
   alert:      SosAlert;
   isExisting: boolean;
 }
 
-/** POST /api/v1/sos/:id/ping — request body */
+/** POST /api/v1/sos/:id/ping — request body (no Pune bounds check; ranges only) */
 export interface SosPingRequest {
-  lat:             number;
-  lng:             number;
-  accuracyMeters?: number;
-  batteryLevel?:   number;
+  lat:           number;
+  lng:           number;
+  accuracyM?:    number | null;
+  speedMps?:     number | null;
+  headingDeg?:   number | null;
+  batteryLevel?: number | null;
+  recordedAt?:   string;
 }
 
 /** POST /api/v1/sos/:id/ping — response */
 export interface SosPingResponse {
-  ping: {
-    id:             string;
-    sosAlertId:     string;
-    lat:            number;
-    lng:            number;
-    accuracyMeters: number | null;
-    batteryLevel:   number | null;
-    recordedAt:     string;
-  };
+  ping: SosLocationPing;
 }
 
-/** GET /api/v1/sos/:id — response */
+/** GET /api/v1/sos/:id and GET /api/v1/sos/me/active — response */
 export interface SosStatusResponse {
-  alert:       SosAlert;
+  alert:       SosAlert | null;
   recentPings: SosLocationPing[];
 }
 
-/** GET /api/v1/sos/active — response (admin only) */
+/** GET /api/v1/sos/active — response (admin roles only) */
 export interface ActiveSosAlertsResponse {
   total:  number;
   alerts: Array<{
     id:          string;
     userId:      string;
+    userName:    string;
     status:      SosStatus;
     lastLat:     number;
     lastLng:     number;
+    lastPingAt:  string | null;
     triggeredAt: string;
     durationMs:  number;
   }>;

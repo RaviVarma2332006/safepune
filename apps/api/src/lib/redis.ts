@@ -11,7 +11,7 @@
  *   - Heatmap data cache      TTL 60 sec key: sp:heatmap:{type}:{days}
  *   - Emergency services cache TTL 24h   key: sp:emergency:{lat}:{lng}:{radius}
  *   - Refresh token blocklist  TTL 7d    key: sp:revoked:{tokenHash}
- *   - SOS active event         TTL 24h   key: sp:sos:active:{userId}
+ *   - SOS ping throttle        TTL 1 s   key: sp:sos:ping:{alertId}
  *
  * USAGE:
  *   import { redis } from '@/lib/redis';

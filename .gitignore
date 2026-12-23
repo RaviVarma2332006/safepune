@@ -13,3 +13,6 @@ coverage/
 .env
 .env.*
 !.env.example
+
+# OTP drop folder used by scripts/sos-smoke.js
+.sos-smoke-otp/

@@ -38,11 +38,13 @@
  *   (would be counterproductive if a threat is nearby).
  *
  * SOCKET CONNECTION:
- *   The socket is connected by sos-store.triggerSos(). This page does NOT
- *   create its own socket — it reads from the sos-store which the socket
- *   updates via events. If the user navigates to this page when an alert
- *   is already active (e.g. from the BottomNav), the socket was already
- *   connected by the layout's rehydrateSosSession() call.
+ *   The socket is connected by sos-store (cookie-authenticated). On load
+ *   this page calls resumeActive(): an alert that is already open on the
+ *   server is resumed (socket + GPS pings) instead of creating another.
+ *
+ * TRIGGER: hold 1.5 s → 5 s countdown (cancel or "send now") → POST /sos.
+ * Clear states for: no GPS permission, offline, not logged in, no
+ * contacts, resumed alert, and trigger errors.
  *
  * LOCATION TRAIL POLYLINE:
  *   The polyline is drawn by this page imperatively via the MapContext,
@@ -78,8 +80,15 @@ import {
   useSosDuration,
   useSosIsActive,
   useSosIsTerminal,
+  useSosErrorKind,
+  useSosNearestPolice,
+  useSosResumed,
+  useSosPingsSent,
+  useSosLastPingAt,
   SosTriggerStatus,
+  type SosErrorKind,
 } from '@/stores/sos-store';
+import type { SosContactNotification } from '@/types/api.types';
 
 import { useAuthStore }  from '@/stores/auth-store';
 
@@ -274,59 +283,182 @@ function NoContactsNotice() {
   );
 }
 
+/** Latest result per contact for the SOS message itself (follow-ups are separate). */
+function alertResults(all: SosContactNotification[]): SosContactNotification[] {
+  const byContact = new Map<string, SosContactNotification>();
+  for (const c of all) if (c.kind === 'alert') byContact.set(c.contactId, c);
+  return [...byContact.values()];
+}
+
 function ContactsPanel() {
-  const contacts = useSosContacts();
+  const contacts = alertResults(useSosContacts());
+  const { data } = useContacts();
+  const configured = data?.total ?? null;
 
   if (contacts.length === 0) {
     return (
-      <div className="px-4 py-3 border-b border-white/[0.04]">
-        <p className="text-xs text-gray-600">No emergency contacts configured.</p>
-        <button
-          onClick={() => window.location.href = '/profile#contacts'}
-          className="text-xs text-violet-400 hover:text-violet-300 mt-0.5 transition-colors"
-        >
-          Add contacts →
-        </button>
+      <div className="px-4 py-3 border-b border-white/[0.04]" data-testid="sos-contacts">
+        {configured === 0 ? (
+          <>
+            <p className="text-xs text-gray-500">No emergency contacts configured — nobody you know gets an SMS.</p>
+            <a href="/profile#contacts" className="text-xs text-violet-400 hover:text-violet-300 mt-0.5 inline-block">Add contacts →</a>
+          </>
+        ) : (
+          <p className="text-xs text-gray-500">Sending SMS to your emergency contacts…</p>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="px-4 py-3 border-b border-white/[0.04]">
-      <h2 className="text-[10px] font-medium text-gray-600 uppercase tracking-widest mb-2">
-        Contacts notified
+    <div className="px-4 py-3 border-b border-white/[0.04]" data-testid="sos-contacts">
+      <h2 className="text-[10px] font-medium text-gray-500 uppercase tracking-widest mb-2">
+        Contacts notified by SMS
       </h2>
       <div className="flex flex-col gap-1.5">
         {contacts.map((c) => (
           <div key={c.contactId} className="flex items-center gap-2.5">
-            {/* Avatar initial */}
             <div
               className="w-7 h-7 rounded-full flex items-center justify-center
                 bg-white/[0.05] border border-white/[0.08] flex-shrink-0 text-xs font-medium text-gray-400"
               aria-hidden="true"
             >
-              {c.contactPhone.slice(-2)}
+              {c.name.charAt(0).toUpperCase()}
             </div>
-
-            <div className="flex-1 min-w-0">
-              <p className="text-xs text-gray-300 font-mono truncate">{c.contactPhone}</p>
-            </div>
-
-            {/* Status */}
+            <p className="flex-1 min-w-0 text-xs text-gray-300 truncate">{c.name}</p>
             <span
               className={`text-[10px] font-medium px-2 py-0.5 rounded-full flex-shrink-0 ${
-                c.delivered
-                  ? 'bg-teal-500/10 text-teal-400'
-                  : 'bg-amber-500/10 text-amber-400'
+                c.status === 'sent' ? 'bg-teal-500/10 text-teal-400' : 'bg-red-500/10 text-red-400'
               }`}
-              aria-label={c.delivered ? 'Notification delivered' : 'Notification pending'}
+              title={c.error ?? undefined}
             >
-              {c.delivered ? 'Notified' : 'Pending'}
+              {c.status === 'sent' ? 'SMS sent' : 'SMS failed'}
             </span>
           </div>
         ))}
       </div>
     </div>
+  );
+}
+
+function PoliceCard() {
+  const station = useSosNearestPolice();
+  if (!station) return null;
+  const distance = station.distanceM < 1000 ? `${station.distanceM} m` : `${(station.distanceM / 1000).toFixed(1)} km`;
+  return (
+    <div className="px-4 py-3 border-b border-white/[0.04] flex items-center gap-3" data-testid="sos-police">
+      <div className="flex-1 min-w-0">
+        <p className="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Nearest police station</p>
+        <p className="text-sm text-white truncate">{station.name}</p>
+        <p className="text-xs text-gray-500">{distance} away</p>
+      </div>
+      {station.phonePrimary && (
+        <a href={`tel:${station.phonePrimary}`} className="text-xs font-semibold text-violet-300 border border-violet-500/30 rounded-lg px-3 py-2">
+          Call station
+        </a>
+      )}
+    </div>
+  );
+}
+
+function Call112Button({ compact = false }: { compact?: boolean }) {
+  return (
+    <a
+      href="tel:112"
+      className={`w-full ${compact ? 'h-10' : 'h-11'} rounded-xl text-sm font-semibold flex items-center justify-center gap-2
+        bg-red-600 text-white hover:bg-red-500 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400`}
+      aria-label="Call 112 emergency services"
+      data-testid="sos-call-112"
+    >
+      Call 112
+    </a>
+  );
+}
+
+/** navigator.onLine, kept current. */
+function useOnline(): boolean {
+  const [online, setOnline] = useState(true);
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
+  }, []);
+  return online;
+}
+
+/** Geolocation permission state where the Permissions API exists ('unknown' otherwise). */
+function useGeoPermission(): PermissionState | 'unknown' {
+  const [state, setState] = useState<PermissionState | 'unknown'>('unknown');
+  useEffect(() => {
+    let status: PermissionStatus | null = null;
+    const onChange = () => { if (status) setState(status.state); };
+    navigator.permissions?.query({ name: 'geolocation' })
+      .then((st) => { status = st; setState(st.state); st.addEventListener('change', onChange); })
+      .catch(() => setState('unknown'));
+    return () => { status?.removeEventListener('change', onChange); };
+  }, []);
+  return state;
+}
+
+const ERROR_COPY: Record<SosErrorKind, { title: string; body: string }> = {
+  geo_denied:      { title: 'Location permission is blocked', body: 'SOS needs your location. Allow location for this site in your browser settings, then try again. If you are in danger, call 112 now.' },
+  geo_unavailable: { title: 'Could not get your location', body: 'Move near a window or turn on GPS, then try again. If you are in danger, call 112 now.' },
+  offline:         { title: 'You are offline', body: 'The alert could not be sent. Call 112 now.' },
+  unauthenticated: { title: 'You are not logged in', body: 'Log in to send SOS alerts to your contacts. You can still call 112.' },
+  out_of_bounds:   { title: 'Outside Pune', body: 'SafePune SOS covers Pune only. Call 112.' },
+  server:          { title: 'The alert could not be sent', body: 'Try again, or call 112 now.' },
+};
+
+function TriggerErrorPanel({ kind, message, onRetry }: { kind: SosErrorKind | null; message: string | null; onRetry: () => void }) {
+  const copy = ERROR_COPY[kind ?? 'server'];
+  return (
+    <div className="mx-4 mt-6 p-4 rounded-2xl bg-[#2A1515] border border-red-500/30 flex flex-col gap-3" role="alert" data-testid="sos-error" data-kind={kind ?? 'server'}>
+      <div>
+        <p className="text-base font-semibold text-red-300">{copy.title}</p>
+        <p className="text-sm text-red-200/80 mt-1 leading-snug">{copy.body}</p>
+        {message && kind === 'server' && <p className="text-xs text-red-200/60 mt-1">{message}</p>}
+      </div>
+      <Call112Button />
+      {kind === 'unauthenticated' ? (
+        <a href="/login?returnTo=%2Fsos" className="w-full h-11 rounded-xl text-sm font-semibold flex items-center justify-center bg-white/[0.06] border border-white/10 text-gray-200">Log in</a>
+      ) : (
+        <button onClick={onRetry} className="w-full h-11 rounded-xl text-sm font-medium bg-white/[0.06] border border-white/10 text-gray-200">Try again</button>
+      )}
+    </div>
+  );
+}
+
+/** 5-second countdown after the hold; the alert is sent at zero unless cancelled. */
+function Countdown({ seconds, onCancel, onSendNow }: { seconds: number; onCancel: () => void; onSendNow: () => void }) {
+  return (
+    <div className="flex flex-col items-center justify-center flex-1 py-10 gap-5" role="alertdialog" aria-live="assertive" data-testid="sos-countdown">
+      <div className="w-28 h-28 rounded-full flex items-center justify-center border-4 border-red-500 bg-red-600/15">
+        <span className="text-5xl font-bold text-red-400 tabular-nums">{seconds}</span>
+      </div>
+      <div className="text-center">
+        <p className="text-base font-semibold text-white">Sending SOS in {seconds}s</p>
+        <p className="text-sm text-gray-500 mt-1">Your contacts will get your location by SMS</p>
+      </div>
+      <div className="flex gap-3 w-full max-w-xs">
+        <button onClick={onCancel} className="flex-1 h-11 rounded-xl text-sm font-medium bg-white/[0.06] border border-white/10 text-gray-200">Cancel</button>
+        <button onClick={onSendNow} className="flex-1 h-11 rounded-xl text-sm font-semibold bg-red-600 text-white">Send now</button>
+      </div>
+    </div>
+  );
+}
+
+function LiveStatus() {
+  const pingsSent  = useSosPingsSent();
+  const lastPingAt = useSosLastPingAt();
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  const ago = lastPingAt ? Math.max(0, Math.round((Date.now() - new Date(lastPingAt).getTime()) / 1000)) : null;
+  return (
+    <p className="text-[10px] font-mono text-gray-500" data-testid="sos-live-status">
+      {pingsSent} location update{pingsSent !== 1 ? 's' : ''} sent{ago !== null ? ` · last ${ago}s ago` : ' · waiting for GPS'}
+    </p>
   );
 }
 
@@ -599,7 +731,7 @@ function HoldButton({ onTrigger }: HoldButtonProps) {
     <div className="flex flex-col items-center gap-4 py-8">
       <div className="relative">
         {/* Progress ring */}
-        <svg width="112" height="112" className="absolute inset-0 -rotate-90" aria-hidden="true">
+        <svg width="112" height="112" className="absolute inset-0 -rotate-90 pointer-events-none" aria-hidden="true">
           <circle cx="56" cy="56" r="44" fill="none"
             stroke="rgba(255,255,255,0.06)" strokeWidth="5"/>
           <circle cx="56" cy="56" r="44" fill="none"
@@ -653,6 +785,12 @@ export default function SosPage() {
   const contacts      = useSosContacts();
   const socketStatus  = useSosSocketStatus();
   const errorMessage  = useSosErrorMessage();
+  const errorKind     = useSosErrorKind();
+  const resumed       = useSosResumed();
+  const online        = useOnline();
+  const geoPermission = useGeoPermission();
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const authChecked   = useAuthStore((s) => s.authChecked);
   const triggeredAt   = useSosTriggeredAt();
   const durationSecs  = useSosDuration();
   const isActive      = useSosIsActive();
@@ -662,6 +800,8 @@ export default function SosPage() {
   const resolveAlert  = useSosStore((s) => s.resolveAlert);
   const cancelAlert   = useSosStore((s) => s.cancelAlert);
   const resetSos      = useSosStore((s) => s.resetSos);
+  const resumeActive  = useSosStore((s) => s.resumeActive);
+  const clearError    = useSosStore((s) => s.clearError);
 
   const fitBounds     = useMapStore((s) => s.fitBounds);
   const panTo         = useMapStore((s) => s.panTo);
@@ -669,6 +809,7 @@ export default function SosPage() {
   // ── Local UI state ────────────────────────────────────────────────────────
   const [showFakeCall, setShowFakeCall] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [countdown, setCountdown] = useState<number | null>(null);
 
   // ── Try to access map context ─────────────────────────────────────────────
   let mapContextAvailable = false;
@@ -695,10 +836,28 @@ export default function SosPage() {
     }
   }, [isTerminal, trail, fitBounds]);
 
-  // ── Handlers ─────────────────────────────────────────────────────────────
-  const handleTrigger = useCallback(async () => {
-    await triggerSos('button', ''); // Token empty — socket reads from httpOnly cookie
+  // ── Resume an alert that is already open on the server ───────────────────
+  useEffect(() => {
+    if (isAuthenticated) void resumeActive();
+  }, [isAuthenticated, resumeActive]);
+
+  // ── Countdown after the hold ─────────────────────────────────────────────
+  const sendNow = useCallback(async () => {
+    setCountdown(null);
+    await triggerSos('button');
   }, [triggerSos]);
+
+  useEffect(() => {
+    if (countdown === null) return;
+    if (countdown <= 0) { void sendNow(); return; }
+    const t = setTimeout(() => setCountdown((c) => (c === null ? null : c - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [countdown, sendNow]);
+
+  // ── Handlers ─────────────────────────────────────────────────────────────
+  const handleTrigger = useCallback(() => {
+    setCountdown(5);
+  }, []);
 
   const handleResolve = useCallback(async () => {
     await resolveAlert();
@@ -736,7 +895,7 @@ export default function SosPage() {
         <SummaryScreen
           status={status}
           durationSecs={durationSecs}
-          contactCount={contacts.filter((c) => c.delivered).length}
+          contactCount={alertResults(contacts).filter((c) => c.status === 'sent').length}
           onDismiss={handleDismiss}
         />
       )}
@@ -748,7 +907,7 @@ export default function SosPage() {
           style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 64px)' }}
         >
           {/* Status bar */}
-          {status !== 'idle' && (
+          {status !== 'idle' && status !== 'error' && (
             <StatusBar
               status={status}
               socketStatus={socketStatus}
@@ -756,8 +915,28 @@ export default function SosPage() {
             />
           )}
 
-          {/* Error banner */}
-          {errorMessage && (
+          {/* Offline banner */}
+          {!online && (
+            <div className="mx-4 mt-3 px-4 py-3 rounded-xl bg-[#2A1515] border border-red-500/40" role="alert" data-testid="sos-offline">
+              <p className="text-sm text-red-300 leading-snug">
+                {isActive
+                  ? 'You are offline. Location updates will resume when the connection is back. Call 112 if you need help now.'
+                  : 'You are offline — an SOS cannot be sent. Call 112.'}
+              </p>
+            </div>
+          )}
+
+          {/* Resumed banner */}
+          {resumed && isActive && (
+            <div className="mx-4 mt-3 px-4 py-2.5 rounded-xl bg-violet-500/10 border border-violet-500/30" role="status" data-testid="sos-resumed">
+              <p className="text-xs text-violet-200">
+                Your SOS from {triggeredAt ? new Date(triggeredAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'earlier'} is still active — resumed it.
+              </p>
+            </div>
+          )}
+
+          {/* Error banner (live alert problems; trigger errors have their own panel) */}
+          {errorMessage && status !== 'error' && (
             <div
               className="flex items-start gap-3 mx-4 mt-3 px-4 py-3 rounded-xl
                 bg-amber-500/10 border border-amber-500/20"
@@ -777,12 +956,27 @@ export default function SosPage() {
           <div className="flex-1 overflow-y-auto">
 
             {/* ── IDLE: hold-button trigger ─────────────────────────────── */}
-            {status === 'idle' && (
+            {status === 'idle' && countdown === null && (
               <div className="flex flex-col h-full">
                 <NoContactsNotice />
+                {geoPermission === 'denied' && (
+                  <div className="relative z-10 mx-4 mt-3 px-4 py-3 rounded-xl bg-[#2A1515] border border-red-500/40" role="alert" data-testid="sos-geo-denied">
+                    <p className="text-sm text-red-300 leading-snug">
+                      Location permission is blocked. SOS needs your location — allow it for this site in your browser settings. You can still call 112.
+                    </p>
+                  </div>
+                )}
                 <div className="flex-1 flex items-center justify-center">
-                  <HoldButton onTrigger={handleTrigger} />
+                  {authChecked && !isAuthenticated ? (
+                    <div className="flex flex-col items-center gap-3 py-8 text-center px-6" data-testid="sos-login-required">
+                      <p className="text-sm text-gray-400">Log in to send SOS alerts to your contacts.</p>
+                      <a href="/login?returnTo=%2Fsos" className="h-11 px-6 rounded-xl text-sm font-semibold flex items-center bg-violet-600 text-white">Log in</a>
+                    </div>
+                  ) : (
+                    <HoldButton onTrigger={handleTrigger} />
+                  )}
                 </div>
+                <div className="mx-4 mb-3"><Call112Button /></div>
 
                 {/* Info box */}
                 <div className="mx-4 mb-4 p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06]">
@@ -804,6 +998,16 @@ export default function SosPage() {
               </div>
             )}
 
+            {/* ── COUNTDOWN ─────────────────────────────────────────────── */}
+            {status === 'idle' && countdown !== null && (
+              <Countdown seconds={countdown} onCancel={() => setCountdown(null)} onSendNow={() => void sendNow()} />
+            )}
+
+            {/* ── ERROR: trigger failed ─────────────────────────────────── */}
+            {status === 'error' && (
+              <TriggerErrorPanel kind={errorKind} message={errorMessage} onRetry={clearError} />
+            )}
+
             {/* ── TRIGGERING: spinner ───────────────────────────────────── */}
             {status === 'triggering' && (
               <div className="flex flex-col items-center justify-center flex-1 py-12 gap-4">
@@ -818,7 +1022,7 @@ export default function SosPage() {
                 </div>
                 <div className="text-center">
                   <p className="text-base font-semibold text-white">Sending emergency alert…</p>
-                  <p className="text-sm text-gray-500 mt-1">Notifying your contacts via SMS</p>
+                  <p className="text-sm text-gray-500 mt-1">Getting your location and notifying your contacts</p>
                 </div>
               </div>
             )}
@@ -836,15 +1040,17 @@ export default function SosPage() {
                   )}
                 </div>
 
-                {/* Trail point count */}
-                <div className="px-4 py-2 border-b border-white/[0.04]">
-                  <p className="text-[10px] font-mono text-gray-700">
+                {/* Trail point count + live ping status */}
+                <div className="px-4 py-2 border-b border-white/[0.04] flex items-center justify-between">
+                  <p className="text-[10px] font-mono text-gray-500">
                     {trail.length} location point{trail.length !== 1 ? 's' : ''} recorded
                   </p>
+                  <LiveStatus />
                 </div>
 
-                {/* Contacts */}
+                {/* Contacts + police */}
                 <ContactsPanel />
+                <PoliceCard />
 
                 {/* Resolving state message */}
                 {status === 'resolving' && (
@@ -866,8 +1072,9 @@ export default function SosPage() {
           </div>
 
           {/* ── ACTION BUTTONS ───────────────────────────────────────────── */}
-          {status !== 'idle' && status !== 'triggering' && !isTerminal && (
+          {isActive && (
             <div className="px-4 py-4 border-t border-white/[0.06] flex flex-col gap-3">
+              <Call112Button compact />
 
               {/* Fake call button */}
               <button
@@ -925,7 +1132,7 @@ export default function SosPage() {
           )}
 
           {/* Idle — back button */}
-          {status === 'idle' && (
+          {(status === 'idle' || status === 'error') && countdown === null && (
             <div className="px-4 py-4 border-t border-white/[0.06]">
               <button
                 onClick={() => router.back()}

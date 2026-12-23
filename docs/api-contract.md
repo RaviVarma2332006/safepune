@@ -224,7 +224,7 @@ Request and response fields are given in **wire (snake)** form. "Casing OK?" com
 | `POST /sos/:id/cancel` | `sos-store.ts:408` | `{cancelled_reason?}` | `alert{…}` | No | Yes | **Must** (owner only; status maps per D9). |
 | `GET /sos/:id` | `sos-store.ts:657` | — | `alert{…}, recent_pings[]{lat, lng, accuracy_meters, battery_level, recorded_at}` | No | Yes | **Skip**: its only caller, `rehydrateSosSession`, is never called. |
 | socket `sos:join/leave/ping` in; `sos:location_update/status_update/error` out | `sos-store.ts:442-590` | camel payloads (section 3, rows 18–24) | camel payloads | No | Yes (both camel) | **Must** for the live trail: attach socket.io to the server; read the `access_token` cookie in the handshake (D2); CORS from `env.CORS_ORIGINS`; `withCredentials: true` on the client. |
-| `POST /sos/:id/ping` (REST) | — | — | — | No | — | **Skip** (the socket replaces it). |
+| `POST /sos/:id/ping` (REST) | — | — | — | No | — | Built (fallback when the socket is down; section 11). |
 | `GET /sos/active` | — | — | — | No | — | **Skip** (admin). |
 | `POST /reports` | `report/page.tsx` via `lib/reports-api.ts` | see section 10 | see section 10 | Yes | Yes | done (D10). |
 | `GET /reports/recent`, `GET /reports` | dashboard ticker (`/recent`, 60 s poll); moderation list has no page yet | see section 10 | see section 10 | Yes | Yes | done. |
@@ -252,14 +252,14 @@ Request and response fields are given in **wire (snake)** form. "Casing OK?" com
 | # | Decision | Status |
 |---|---|---|
 | D1 | Backend stays snake_case. `lib/api-client.ts` converts request bodies and params camel→snake and response `data` snake→camel (`lib/case.ts`). Keys already camelCase (the auth `user` object) pass through; **`toProfile` is not changed**. | done |
-| D2 | Socket auth reads the `access_token` cookie from the handshake. | SOS task |
+| D2 | Socket auth reads the `access_token` cookie from the handshake (`auth.token` still accepted for tools). Unauthenticated connects are rejected with `connect_error` `UNAUTHENTICATED` / the token error code. See section 11. | done |
 | D3 | **Overridden by the owner:** no snapping. The score is computed live for any point from `crime_records` and `user_reports` within 1 km (PostGIS `ST_DWithin` on geography), plus the nearest police station and hospital. The stored `safety_scores` row of the nearest location (≤ 2 km) is only a fallback when nothing is recorded nearby, and is marked `data_basis.source = "stored_fallback"`. A single `GET /scores` handles both `lat,lng` and `location_id`. | done |
 | D4 | Scores, alternatives and routes are public. `/users/*`, `/sos/*` and `POST /reports` need a session. While `NEXT_PUBLIC_REQUIRE_AUTH≠true`, a dead session never redirects from `/`, `/login`, `/dashboard`, `/search`, `/routes`, `/heatmap` or `/location/*` (`lib/auth-session.ts`). | client side done |
 | D5 | Next.js `/api/auth/{callback,logout}` removed; the client refreshes directly at `${API}/v1/auth/refresh`. | done |
-| D6 | Socket payloads stay camelCase. | SOS task |
+| D6 | Socket payloads stay camelCase. | done |
 | D7 | New users land on `returnTo` or `/dashboard` (no `/onboarding`). | done |
 | D8 | The dashboard bottom sheet links to `/location/:id` using `location.id` (nearest seeded location within 1.5 km) from the score response. | done |
-| D9 | Migration **012** (011 was taken by the reports task): `cancelled` added to `sos_status`, plus the listed `sos_alerts` columns and a `sos_location_pings` table. | SOS task |
+| D9 | Migration **012** (011 was taken by the reports task): new enum `sos_alert_status` (`active, resolving, resolved, cancelled`) replaces `sos_status` (`false_alarm` was unused and is dropped), `sos_trigger_source` enum, the `sos_alerts` columns, `sos_location_pings`, one open alert per user (partial unique index). See section 11. | done |
 | D10 | Report coordinates come from `?lat&lng`, else GPS, else the server search. Nullable `location_text` (migration 011); `occurred_at` defaults to now; login is required (`is_anonymous` hides the identity publicly; the reporter id is still stored for abuse control). | done |
 | D11 | `weight` comes from `FACTOR_WEIGHTS_DAY`/`_NIGHT`, and `normalised_value = contribution / (weight × 100)` (stored fallback; live scores take it from the algorithm); the snake factor keys are as listed. | done |
 | D12 | **Overridden again by the owner (2026-12-23):** search and reverse geocoding are server-side, `GET /maps/search` and `GET /maps/reverse` (seeded locations + OpenStreetMap Photon/Nominatim, no Google key). The web's Google Places/Geocoder code is removed. See section 9. | done |
@@ -413,3 +413,38 @@ No user ids, names or phone numbers.
 
 ### `GET /reports?page=1&limit=20 (≤ 50)&status=` (city_admin, moderator, super_admin; else 403 `FORBIDDEN`)
 `page, limit, total, total_pages, status, reports[]` = the POST shape plus `ward_name, reporter_user_id, upvote_count, downvote_count, fraud_flagged, reviewed_at, moderation_note`. `reporter_user_id` is present for anonymous reports too (moderation only).
+
+## 11. SOS endpoints and socket as built (2026-12-23)
+
+All REST routes require a session (`authenticate`); bodies and responses are snake_case in the `{ success, data }` envelope. "Admin roles" = `city_admin`, `moderator`, `super_admin`.
+
+**Statuses.** `active` → live. `resolving` → reserved for "responder acknowledged": still live (pings accepted, counts as the open alert), shown as "Responder acknowledged — help is on the way"; nothing sets it yet. `resolved` → the user tapped "I'm safe" (or an admin resolved it). `cancelled` → the user cancelled a false trigger. `resolved` and `cancelled` are terminal. The web's "I'm safe" goes straight to `resolved` (no confirmation step).
+
+**Alert object** (`alert`): `id, user_id, status, trigger_source, initial_lat, initial_lng, last_lat, last_lng, last_ping_at, nearest_police_station {id, name, phone_primary, distance_m} | null, contacts_notified [{contact_id, name, channel: "sms", kind: "alert"|"resolved"|"cancelled", status: "sent"|"failed", error, at}], triggered_at, resolved_at, resolved_by, cancelled_at, cancelled_reason, updated_at`.
+
+| Route | Who | Body / query | Response |
+|---|---|---|---|
+| `POST /sos` | any user; 10/min per IP | `{trigger_source?: button\|shake\|voice_command\|widget\|auto_checkin_miss (default button), lat, lng}` (Pune bounds) | 201 `{alert, is_existing: false}`. **409** `SOS_ALREADY_ACTIVE` when the user already has an open alert: error envelope **plus** `data: {alert, is_existing: true}` so the client resumes it. 400 `OUT_OF_BOUNDS` / `VALIDATION_ERROR`. |
+| `GET /sos/me/active` | owner | — | `{alert | null, recent_pings}` (used on page load to resume) |
+| `GET /sos/active` | admin roles | `limit` 1–200 (50) | `{total, alerts: [{id, user_id, user_name, status, last_lat, last_lng, last_ping_at, triggered_at, duration_ms}]}` |
+| `GET /sos/:id` | owner or admin roles (else 403) | — | `{alert, recent_pings: [{lat, lng, accuracy_m, speed_mps, heading_deg, battery_level, recorded_at}]}` (≤ 200, oldest first) |
+| `POST /sos/:id/ping` | owner; ≤ 1 per second per alert (Redis, shared with the socket path) | `{lat, lng, accuracy_m?, speed_mps?, heading_deg?, battery_level?, recorded_at?}`; ranges only, **no Pune check** | 201 `{ping}`; 429 `PING_TOO_FAST`; 409 `SOS_NOT_OPEN` after resolve/cancel |
+| `POST /sos/:id/resolve` | owner or admin roles | — | `{alert}` (resolved); 409 `SOS_NOT_OPEN` |
+| `POST /sos/:id/cancel` | owner | `{cancelled_reason?}` (≤ 200) | `{alert}` (cancelled); 409 `SOS_NOT_OPEN` |
+
+**Notifications.** After the response is sent (`setImmediate`), each emergency contact with `notify_on_sos` (by `priority_order`, max 5) gets an SMS via `sns.sendSms`: user's name, `https://www.google.com/maps?q=lat,lng`, nearest police station name, distance and phone. Each send has a 10 s timeout; results are appended to `contacts_notified` and broadcast. A short follow-up SMS goes out on resolve ("marked themselves safe") and cancel ("false alarm"). A failed or slow SMS never fails or delays the request. Push (FCM) is not implemented.
+
+**Socket.io** at the API origin (`NEXT_PUBLIC_API_URL` without `/api`), path `/socket.io/`, CORS = `CORS_ORIGINS` with credentials. Handshake: `access_token` cookie (browser: `withCredentials: true`), or `auth: {token}` for tools. Room `sos:{alertId}`: only the owner and admin roles may join.
+
+| Event | Direction | Payload (camelCase) |
+|---|---|---|
+| `sos:join` | client → server, ack | `{sosAlertId}` → `{ok: true, alert: {sosAlertId, status, initialLat, initialLng, lastLat, lastLng, triggeredAt, resolvedAt, cancelledAt, nearestPoliceStation, contactsNotified}, recentPings}` or `{ok: false, error: {code: FORBIDDEN\|VALIDATION_ERROR, message}}` |
+| `sos:leave` | client → server, ack | `{sosAlertId}` → `{ok}` |
+| `sos:ping` | client → server, ack | `{sosAlertId, lat, lng, accuracyMeters?, speedMps?, headingDeg?, batteryLevel?, recordedAt?}` → `{ok, ping}` or `{ok: false, error: {code: SOS_NOT_OPEN\|PING_TOO_FAST\|FORBIDDEN…}}` |
+| `sos:location_update` | server → room | `{sosAlertId, lat, lng, accuracyMeters, speedMps, headingDeg, batteryLevel, recordedAt}` (on every REST or socket ping) |
+| `sos:status_update` | server → room | `{sosAlertId, status, resolvedAt, cancelledAt}` (resolve / cancel) |
+| `sos:contacts_update` | server → room | `{sosAlertId, contactsNotified: [{contactId, name, channel, kind, status, error?, at}]}` |
+
+The web client re-joins the room on every (re)connect (backoff 1 s → 10 s); after a rejected handshake it refreshes the session through api-client and retries. Pings go over the socket when connected, else over REST.
+
+Smoke test: `node scripts/sos-smoke.js` (OTP from the API terminal; see the file header).

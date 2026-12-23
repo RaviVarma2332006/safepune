@@ -33,6 +33,7 @@ import http from 'http';
 import { db }     from '@/lib/db';
 import { redis }  from '@/lib/redis';
 import { createApp } from '@/app';
+import { initSocketServer, closeSocketServer } from '@/lib/socket';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const PORT                   = env.PORT;
@@ -63,8 +64,8 @@ async function start(): Promise<void> {
   // ── Step 4: Create the HTTP server ─────────────────────────────────────
   const server = http.createServer(app);
 
-  // Attach socket.io to the same HTTP server for SOS WebSocket support
-  // (socket.io setup is inside createApp() — imported via app.ts)
+  // Attach socket.io (live SOS) to the same HTTP server, before listening.
+  await initSocketServer(server);
 
   // ── Step 5: Start listening ─────────────────────────────────────────────
   await new Promise<void>((resolve) => {
@@ -146,13 +147,17 @@ function createShutdownHandler(server: http.Server) {
     forceExitTimer.unref();
 
     try {
-      // Step A: Stop accepting new HTTP connections
-      await new Promise<void>((resolve, reject) => {
-        server.close((err) => {
-          if (err) reject(err);
-          else resolve();
+      // Step A: Disconnect socket.io clients; io.close() also closes the HTTP server.
+      await closeSocketServer();
+      // Stop accepting new HTTP connections (if socket.io did not already).
+      if (server.listening) {
+        await new Promise<void>((resolve, reject) => {
+          server.close((err) => {
+            if (err) reject(err);
+            else resolve();
+          });
         });
-      });
+      }
       console.log('HTTP server closed — no new connections accepted');
 
       // Step B: Close Redis connection

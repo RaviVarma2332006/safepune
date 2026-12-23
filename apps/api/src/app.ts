@@ -38,13 +38,12 @@ import { redis } from '@/lib/redis';
 
 // ── Route imports ─────────────────────────────────────────────────────────────
 // Add each new route module here as features are built.
-// maps / scores / reports / sos are NOT mounted yet — their modules are being
-// rewritten and must not be imported from here until they compile.
 import authRoutes  from '@/routes/auth.routes';
 import usersRoutes from '@/routes/users.routes';
 import reportsRoutes from '@/routes/reports.routes';
 import mapsRoutes   from '@/routes/maps.routes';
 import scoresRoutes from '@/routes/scores.routes';
+import sosRoutes    from '@/routes/sos.routes';
 
 export function createApp(): Application {
   const app = express();
@@ -177,7 +176,7 @@ export function createApp(): Application {
   app.use('/api/v1/maps',    mapsRoutes);    // public reads (D4)
   app.use('/api/v1/scores',  scoresRoutes);  // public reads (D4)
   app.use('/api/v1/reports', reportsRoutes);
-  // app.use('/api/v1/sos',     sosRoutes);
+  app.use('/api/v1/sos',     sosRoutes);     // authenticated; live updates via socket.io (lib/socket.ts)
 
   // ── 10. 404 handler ─────────────────────────────────────────────────────
   app.use((req: Request, res: Response) => {
