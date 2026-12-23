@@ -4,6 +4,7 @@ import { Space_Grotesk, Inter, JetBrains_Mono } from 'next/font/google';
 // @ts-ignore
 import './globals.css';
 import Providers from './providers';
+import SwRegistration from '@/components/SwRegistration';
 
 const spaceGrotesk = Space_Grotesk({
   subsets:  ['latin'],
@@ -62,6 +63,7 @@ export default function RootLayout({
       className={`${spaceGrotesk.variable} ${inter.variable} ${jetbrainsMono.variable}`}
     >
       <body className="font-sans bg-[#0E1117] text-[#F0F0F0] overflow-x-hidden antialiased">
+        <SwRegistration />
         <Providers>
           {children}
         </Providers>

@@ -21,6 +21,10 @@ import {
   Suspense,
 } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
+
+import { isApiError } from '@/lib/api-client';
+import { fetchPointScore, type PointScore } from '@/lib/maps-api';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TYPES
@@ -41,22 +45,68 @@ const PUNE_BOUNDS = {
   east:  73.99, west:  73.73,
 };
 
-function scoreToColor(score: number): string {
-  if (score >= 61) return '#7ECBA1';
-  if (score >= 31) return '#F4A642';
-  return '#E05C5C';
+/**
+ * Place id → coordinates. Geocoding API first (CLAUDE.md); if the project
+ * has it disabled (REQUEST_DENIED), fall back to a geometry-only Places
+ * details lookup — the same legacy Places API this page already uses.
+ */
+function geocodePlaceId(placeId: string): Promise<{ lat: number; lng: number }> {
+  return new Promise((resolve, reject) => {
+    new google.maps.Geocoder().geocode({ placeId }, (results, status) => {
+      const loc = results?.[0]?.geometry?.location;
+      if (status === 'OK' && loc) return resolve({ lat: loc.lat(), lng: loc.lng() });
+      if (status !== 'REQUEST_DENIED') return reject(new Error(`Geocoding failed: ${status}`));
+
+      new google.maps.places.PlacesService(document.createElement('div')).getDetails(
+        { placeId, fields: ['geometry'] },
+        (place, pStatus) => {
+          const pl = place?.geometry?.location;
+          if (pStatus === google.maps.places.PlacesServiceStatus.OK && pl) resolve({ lat: pl.lat(), lng: pl.lng() });
+          else reject(new Error(`Place lookup failed: ${pStatus}`));
+        },
+      );
+    });
+  });
 }
 
-function scoreToCategory(score: number): string {
-  if (score >= 81) return 'Very Safe';
-  if (score >= 61) return 'Safe';
-  if (score >= 31) return 'Moderate Risk';
-  return 'High Risk';
+type PlaceScore =
+  | { kind: 'score'; score: PointScore }
+  | { kind: 'outside' };
+
+/**
+ * Real score for an autocomplete result, fetched only once the row is
+ * visible. Cached per place id (React Query, 10 min).
+ */
+function usePlaceScore(placeId: string, visible: boolean) {
+  return useQuery({
+    queryKey: ['place-score', placeId],
+    queryFn:  async ({ signal }): Promise<PlaceScore> => {
+      const { lat, lng } = await geocodePlaceId(placeId);
+      try {
+        return { kind: 'score', score: await fetchPointScore(lat, lng, signal) };
+      } catch (err) {
+        if (isApiError(err, 'OUT_OF_BOUNDS')) return { kind: 'outside' };
+        throw err;
+      }
+    },
+    enabled:   visible,
+    staleTime: 10 * 60_000,
+    gcTime:    30 * 60_000,
+    retry:     false,
+  });
 }
 
-function mockScore(lat: number, lng: number): number {
-  const seed = Math.abs(Math.sin(lat * 127.3 + lng * 311.7) * 100);
-  return Math.max(15, Math.min(95, Math.round(seed)));
+/** Becomes true once the element has scrolled into view (and stays true). */
+function useSeen<T extends Element>(): [React.RefObject<T>, boolean] {
+  const ref = useRef<T>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (seen || !ref.current) return;
+    const obs = new IntersectionObserver(([e]) => { if (e.isIntersecting) { setSeen(true); obs.disconnect(); } });
+    obs.observe(ref.current);
+    return () => obs.disconnect();
+  }, [seen]);
+  return [ref, seen];
 }
 
 function useDebounce<T>(value: T, delay: number): T {
@@ -127,8 +177,7 @@ function clearRecentSearches() {
 // MINI SCORE BADGE
 // ─────────────────────────────────────────────────────────────────────────────
 
-function ScoreBadge({ score }: { score: number }) {
-  const color = scoreToColor(score);
+function ScoreBadge({ score, color }: { score: number; color: string }) {
   return (
     <div
       className="w-10 h-10 rounded-full flex items-center justify-center
@@ -146,6 +195,83 @@ function ScoreBadge({ score }: { score: number }) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// RESULT ROW (lazy real score)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function PredictionRow({
+  p, highlighted, onSelect, onHover,
+}: {
+  p: Prediction; highlighted: boolean; onSelect: () => void; onHover: () => void;
+}) {
+  const [ref, seen] = useSeen<HTMLButtonElement>();
+  const q = usePlaceScore(p.placeId, seen);
+  const result = q.data;
+  const score  = result?.kind === 'score' ? result.score : null;
+
+  let category: { text: string; color: string } | null = null;
+  if (score) category = { text: score.label, color: score.color };
+  else if (result?.kind === 'outside') category = { text: 'Outside Pune', color: '#6B7280' };
+  else if (q.isError) category = { text: 'Score unavailable', color: '#6B7280' };
+
+  return (
+    <button
+      ref={ref}
+      onClick={onSelect}
+      onMouseEnter={onHover}
+      className={`w-full flex items-center gap-3 px-4 py-3.5
+        border-b border-white/[0.04] text-left transition-colors
+        ${highlighted ? 'bg-violet-600/08' : 'hover:bg-white/[0.03]'}`}
+      style={highlighted ? { background: 'rgba(124,92,252,0.06)' } : {}}
+    >
+      {/* Score badge */}
+      {score ? (
+        <ScoreBadge score={score.score} color={score.color} />
+      ) : (
+        <span className="w-10 h-10 rounded-full bg-white/[0.04]
+          border border-white/[0.08] flex items-center justify-center
+          flex-shrink-0" aria-hidden="true">
+          {q.isFetching ? (
+            <span className="w-4 h-4 rounded-full border-2 border-violet-500/30 border-t-violet-400 animate-spin" />
+          ) : (
+            <svg viewBox="0 0 24 24" fill="none" stroke="#4B5563"
+              strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+              className="w-5 h-5">
+              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/>
+              <circle cx="12" cy="10" r="3"/>
+            </svg>
+          )}
+        </span>
+      )}
+
+      {/* Labels */}
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-medium text-gray-100 truncate">{p.mainText}</p>
+        {p.secondaryText && (
+          <p className="text-xs text-gray-500 truncate mt-0.5">{p.secondaryText}</p>
+        )}
+      </div>
+
+      {/* Category */}
+      {category && (
+        <span
+          className="text-[10px] font-medium px-2 py-0.5 rounded-full flex-shrink-0 border"
+          style={{ color: category.color, borderColor: `${category.color}40`, background: `${category.color}12` }}
+        >
+          {category.text}
+        </span>
+      )}
+
+      {/* Arrow */}
+      <svg viewBox="0 0 24 24" fill="none" stroke="#374151"
+        strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+        className="w-4 h-4 flex-shrink-0" aria-hidden="true">
+        <polyline points="9 18 15 12 9 6"/>
+      </svg>
+    </button>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // SEARCH PAGE
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -156,7 +282,6 @@ function SearchPageContent() {
 
   const [query,          setQuery]          = useState(initialQuery);
   const [predictions,    setPredictions]    = useState<Prediction[]>([]);
-  const [resolvedScores, setResolvedScores] = useState<Record<string, number>>({});
   const [highlightedIdx, setHighlightedIdx] = useState(-1);
   const [isLoading,      setIsLoading]      = useState(false);
   const [isResolving,    setIsResolving]    = useState(false);
@@ -241,15 +366,6 @@ function SearchPageContent() {
 
         setPredictions(mapped);
         setHighlightedIdx(-1);
-
-        // Pre-generate mock scores for all results
-        const scores: Record<string, number> = {};
-        mapped.forEach((p) => {
-          // Generate a plausible score from the place ID characters
-          const seed = p.placeId.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
-          scores[p.placeId] = Math.max(20, Math.min(92, seed % 73 + 20));
-        });
-        setResolvedScores(scores);
       },
     );
   }, [debouncedQuery, googleReady]);
@@ -511,73 +627,15 @@ function SearchPageContent() {
                 Locations in Pune
               </span>
             </div>
-            {predictions.map((p, i) => {
-              const score = resolvedScores[p.placeId];
-              return (
-                <button
-                  key={p.placeId}
-                  onClick={() => selectPrediction(p)}
-                  onMouseEnter={() => setHighlightedIdx(i)}
-                  className={`w-full flex items-center gap-3 px-4 py-3.5
-                    border-b border-white/[0.04] text-left transition-colors
-                    ${highlightedIdx === i
-                      ? 'bg-violet-600/08'
-                      : 'hover:bg-white/[0.03]'}`}
-                  style={highlightedIdx === i
-                    ? { background: 'rgba(124,92,252,0.06)' } : {}}
-                >
-                  {/* Score badge */}
-                  {score !== undefined ? (
-                    <ScoreBadge score={score} />
-                  ) : (
-                    <span className="w-10 h-10 rounded-full bg-white/[0.04]
-                      border border-white/[0.08] flex items-center justify-center
-                      flex-shrink-0" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="#4B5563"
-                        strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-                        className="w-5 h-5">
-                        <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/>
-                        <circle cx="12" cy="10" r="3"/>
-                      </svg>
-                    </span>
-                  )}
-
-                  {/* Labels */}
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-gray-100 truncate">
-                      {p.mainText}
-                    </p>
-                    {p.secondaryText && (
-                      <p className="text-xs text-gray-500 truncate mt-0.5">
-                        {p.secondaryText}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Category */}
-                  {score !== undefined && (
-                    <span
-                      className="text-[10px] font-medium px-2 py-0.5
-                        rounded-full flex-shrink-0 border"
-                      style={{
-                        color:       scoreToColor(score),
-                        borderColor: `${scoreToColor(score)}40`,
-                        background:  `${scoreToColor(score)}12`,
-                      }}
-                    >
-                      {scoreToCategory(score)}
-                    </span>
-                  )}
-
-                  {/* Arrow */}
-                  <svg viewBox="0 0 24 24" fill="none" stroke="#374151"
-                    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-                    className="w-4 h-4 flex-shrink-0" aria-hidden="true">
-                    <polyline points="9 18 15 12 9 6"/>
-                  </svg>
-                </button>
-              );
-            })}
+            {predictions.map((p, i) => (
+              <PredictionRow
+                key={p.placeId}
+                p={p}
+                highlighted={highlightedIdx === i}
+                onSelect={() => selectPrediction(p)}
+                onHover={() => setHighlightedIdx(i)}
+              />
+            ))}
           </div>
         )}
 

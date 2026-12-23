@@ -1,12 +1,14 @@
 /**
- * SafePune — Dashboard Page (with click-to-select + mock scores)
+ * SafePune — Dashboard
  * FILE: apps/web/app/(auth)/dashboard/page.tsx
  *
- * Works fully without the backend:
- *   - Click anywhere on the map → drops a pin, generates a mock score
- *   - Bottom sheet slides up with the score detail
- *   - Layer chips toggle police / hospital markers (visual only)
- *   - Live ticker cycles through mock incidents
+ *   - Tap the map → GET /scores?lat&lng → bottom sheet (loading / error / score).
+ *     No invented score: if the API is down the sheet says so.
+ *   - Viewport markers → GET /scores/viewport for the visible bounds
+ *     (map-store), debounced 500 ms, superseded requests aborted, ≤ 25 markers.
+ *   - Police / Hospital chips → GET /maps/emergency-services around the map
+ *     centre (3 km), rendered with <EmergencyPin> (click → name, distance).
+ *   - The incident ticker is SAMPLE content (labelled so) until /reports/recent exists.
  */
 
 'use client';
@@ -16,213 +18,264 @@ import React, {
   useEffect,
   useRef,
   useCallback,
+  useMemo,
   type ReactNode,
   Suspense,
 } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useQuery }  from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
-import { useMapContext }    from '@/components/map/MapCanvas';
-import { useMapStore }      from '@/stores/map-store';
-import { useSosIsActive }   from '@/stores/sos-store';
-import { useUser }          from '@/stores/auth-store';
-import { apiGet }           from '@/lib/api-client';
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 1 — TYPES
-// ─────────────────────────────────────────────────────────────────────────────
-
-interface SelectedPin {
-  lat:      number;
-  lng:      number;
-  name:     string;
-  score:    number;
-  category: string;
-  color:    string;
-  advice:   string;
-  /** TRUE when the score came from GET /scores (FALSE = local estimate). */
-  isLive?:  boolean;
-  /** Nearest seeded area from the score response → link to /location/:id (D8). */
-  area?:    { id: string; name: string; distanceM: number } | null;
-  factors?: { label: string; normalisedValue: number }[];
-}
-
-/** GET /scores response, camelCased by the api-client interceptor. */
-interface PointScoreResponse {
-  score:    number;
-  label:    string;
-  advice:   string;
-  location: { id: string; name: string; distanceM: number } | null;
-  factors:  { name: string; label: string; normalisedValue: number; contribution: number }[];
-}
+import { useMapContext, useOptionalMapContext } from '@/components/map/MapCanvas';
+import EmergencyPin from '@/components/map/EmergencyPin';
+import { useMapStore, type EmergencyMarker, type ViewportBounds } from '@/stores/map-store';
+import { useSosIsActive } from '@/stores/sos-store';
+import { useUser }        from '@/stores/auth-store';
+import {
+  describeMapsError,
+  fetchEmergencyServices,
+  fetchPointScore,
+  fetchViewportScores,
+  type EmergencyType,
+  type PointScore,
+  type ViewportMarker,
+} from '@/lib/maps-api';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 2 — DESIGN HELPERS
+// SECTION 1 — CONSTANTS / TYPES
 // ─────────────────────────────────────────────────────────────────────────────
 
-function scoreToColor(score: number): string {
-  if (score >= 61) return '#7ECBA1';
-  if (score >= 31) return '#F4A642';
-  return '#E05C5C';
+const VIEWPORT_DEBOUNCE_MS  = 500;
+const MAX_VIEWPORT_MARKERS  = 25;
+const EMERGENCY_RADIUS_M    = 3000;
+const EMERGENCY_LIMIT       = 10;
+const PUNE = { north: 18.63, south: 18.43, east: 73.99, west: 73.73 };
+
+/** The tapped / searched point. `nonce` distinguishes repeated taps. */
+interface Selection {
+  lat:   number;
+  lng:   number;
+  name:  string;
+  nonce: number;
 }
 
-function scoreToCategory(score: number): string {
-  if (score >= 81) return 'Very Safe';
-  if (score >= 61) return 'Safe';
-  if (score >= 31) return 'Moderate Risk';
-  return 'High Risk';
+const NEUTRAL = '#6B7280';
+
+function inPune(lat: number, lng: number): boolean {
+  return lat >= PUNE.south && lat <= PUNE.north && lng >= PUNE.west && lng <= PUNE.east;
 }
 
-function scoreToAdvice(score: number): string {
-  if (score >= 81) return 'This area has excellent street lighting, regular police patrols, and a low crime history. A safe choice at any time of day.';
-  if (score >= 61) return 'Generally safe area. Stay alert in quieter lanes after 10 PM and keep your phone charged.';
-  if (score >= 31) return 'Exercise caution here, especially after dark. Prefer well-lit main roads and let someone know your location.';
-  return 'This area has elevated risk. Avoid travelling alone at night. Stay on main roads and keep emergency contacts ready.';
+function formatDistance(m: number): string {
+  return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`;
 }
 
-/** Generate a deterministic-ish mock score from lat/lng */
-function mockScoreFromCoords(lat: number, lng: number): number {
-  const seed = Math.abs(Math.sin(lat * 127.3 + lng * 311.7) * 100);
-  return Math.max(15, Math.min(95, Math.round(seed)));
+function useDebouncedValue<T>(value: T, ms: number): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return v;
 }
 
-/** Reverse geocode a lat/lng to a place name using Google Maps Geocoder */
-async function reverseGeocode(lat: number, lng: number): Promise<string> {
-  if (typeof window === 'undefined' || !window.google?.maps) {
-    return `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-  }
+/** Reverse geocode a lat/lng to a place name using the Maps JS Geocoder. */
+async function reverseGeocode(lat: number, lng: number): Promise<string | null> {
+  if (typeof window === 'undefined' || !window.google?.maps) return null;
   return new Promise((resolve) => {
-    const geocoder = new window.google.maps.Geocoder();
-    geocoder.geocode({ location: { lat, lng } }, (results, status) => {
-      if (status === 'OK' && results && results.length > 0) {
-        // Extract neighbourhood / sublocality from address components
-        const r = results[0];
-        const sublocality = r.address_components.find(
-          (c) => c.types.includes('sublocality') || c.types.includes('neighborhood')
-        );
-        const locality = r.address_components.find(
-          (c) => c.types.includes('locality')
-        );
-        const name = sublocality?.long_name ?? locality?.long_name ?? r.formatted_address.split(',')[0];
-        resolve(name);
-      } else {
-        resolve(`${lat.toFixed(4)}, ${lng.toFixed(4)}`);
-      }
+    new window.google.maps.Geocoder().geocode({ location: { lat, lng } }, (results, status) => {
+      if (status !== 'OK' || !results?.length) return resolve(null);
+      const r = results[0];
+      const sub = r.address_components.find(
+        (c) => c.types.includes('sublocality') || c.types.includes('neighborhood'),
+      );
+      const locality = r.address_components.find((c) => c.types.includes('locality'));
+      resolve(sub?.long_name ?? locality?.long_name ?? r.formatted_address.split(',')[0]);
     });
   });
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 3 — MAP CLICK HANDLER (renderless)
-// Listens for clicks on the google.maps.Map instance and resolves the
-// clicked location to a name + mock score.
-// ─────────────────────────────────────────────────────────────────────────────
-
-interface MapClickHandlerProps {
-  onLocationSelected: (pin: SelectedPin) => void;
-}
-
-function MapClickHandler({ onLocationSelected }: MapClickHandlerProps) {
-  const { map, google } = useMapContext();
-  const listenerRef     = useRef<google.maps.MapsEventListener | null>(null);
-  const markerRef       = useRef<google.maps.Marker | null>(null);
-
-  useEffect(() => {
-    listenerRef.current = google.maps.event.addListener(
-      map,
-      'click',
-      async (e: google.maps.MapMouseEvent) => {
-        if (!e.latLng) return;
-
-        const lat = e.latLng.lat();
-        const lng = e.latLng.lng();
-
-        // Drop a pin immediately
-        if (markerRef.current) markerRef.current.setMap(null);
-
-        const score    = mockScoreFromCoords(lat, lng);
-        const color    = scoreToColor(score);
-        const category = scoreToCategory(score);
-
-        // SVG pin marker
-        const pinSvg = `
+function pinSvg(color: string, text: string): string {
+  return `
 <svg xmlns="http://www.w3.org/2000/svg" width="36" height="48" viewBox="0 0 36 48">
   <path d="M18 0C8.06 0 0 8.06 0 18c0 13.5 18 30 18 30s18-16.5 18-30C36 8.06 27.94 0 18 0z"
     fill="${color}" opacity="0.95"/>
   <circle cx="18" cy="18" r="9" fill="white" opacity="0.9"/>
-  <text x="18" y="22" text-anchor="middle"
-    font-family="JetBrains Mono,monospace" font-size="9"
-    font-weight="700" fill="${color}">${score}</text>
+  <text x="18" y="22" text-anchor="middle" font-family="JetBrains Mono,monospace"
+    font-size="9" font-weight="700" fill="${color}">${text}</text>
 </svg>`.trim();
+}
 
-        markerRef.current = new google.maps.Marker({
-          position:  { lat, lng },
-          map,
-          icon: {
-            url:        `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(pinSvg)}`,
-            size:       new google.maps.Size(36, 48),
-            scaledSize: new google.maps.Size(36, 48),
-            anchor:     new google.maps.Point(18, 48),
-          },
-          title:     'Selected location',
-          zIndex:    50,
-          optimized: true,
-        });
+function markerSvg(color: string, score: number, isArea: boolean): string {
+  const r = isArea ? 13 : 11;
+  const s = r * 2 + 4;
+  return `
+<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 ${s} ${s}">
+  <circle cx="${s / 2}" cy="${s / 2}" r="${r}" fill="#0E1117" fill-opacity="0.85"
+    stroke="${color}" stroke-width="${isArea ? 2.5 : 1.5}"/>
+  <text x="${s / 2}" y="${s / 2 + 3.5}" text-anchor="middle" font-family="JetBrains Mono,monospace"
+    font-size="${isArea ? 10 : 9}" font-weight="700" fill="${color}">${score}</text>
+</svg>`.trim();
+}
 
-        // Pan map to show pin with bottom sheet visible
-        map.panTo({ lat: lat - 0.003, lng });
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 2 — MAP-BOUND RENDERLESS COMPONENTS
+// ─────────────────────────────────────────────────────────────────────────────
 
-        // Try to get a real place name, fall back to coordinates
-        let name = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-        try {
-          name = await reverseGeocode(lat, lng);
-        } catch {
-          // Keep coordinate fallback
-        }
+/** Forwards map taps to the page. */
+function MapClickHandler({ onPick }: { onPick: (lat: number, lng: number) => void }) {
+  const { map, google } = useMapContext();
+  const onPickRef = useRef(onPick);
+  onPickRef.current = onPick;
 
-        // Real score from the API; local estimate only if the API is unreachable
-        // or the point is outside Pune (400 OUT_OF_BOUNDS).
-        let live: PointScoreResponse | null = null;
-        try {
-          live = await apiGet<PointScoreResponse>('/scores', {
-            lat: lat.toFixed(6),
-            lng: lng.toFixed(6),
-          });
-        } catch {
-          // Keep the estimate
-        }
-        const finalScore = typeof live?.score === 'number' ? live.score : score;
-
-        onLocationSelected({
-          lat,
-          lng,
-          name,
-          score:    finalScore,
-          category: live?.label  ?? scoreToCategory(finalScore),
-          color:    scoreToColor(finalScore),
-          advice:   live?.advice ?? scoreToAdvice(finalScore),
-          isLive:   live !== null,
-          area:     live?.location ?? null,
-          factors:  live?.factors
-            ? [...live.factors].sort((a, b) => b.contribution - a.contribution).slice(0, 4)
-            : undefined,
-        });
-      },
-    );
-
-    return () => {
-      if (listenerRef.current) google.maps.event.removeListener(listenerRef.current);
-      if (markerRef.current)   markerRef.current.setMap(null);
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useEffect(() => {
+    const l = google.maps.event.addListener(map, 'click', (e: google.maps.MapMouseEvent) => {
+      if (e.latLng) onPickRef.current(e.latLng.lat(), e.latLng.lng());
+    });
+    return () => google.maps.event.removeListener(l);
+  }, [map, google]);
 
   return null;
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 4 — USER LOCATION DOT
-// ─────────────────────────────────────────────────────────────────────────────
+/** The selected-point pin. Grey "…" while loading, score colour when ready. */
+function SelectedPinMarker({ sel, color, text }: { sel: Selection; color: string; text: string }) {
+  const { map, google } = useMapContext();
+  const markerRef = useRef<google.maps.Marker | null>(null);
+
+  useEffect(() => {
+    markerRef.current ??= new google.maps.Marker({ map, zIndex: 50, title: 'Selected location', optimized: true });
+    markerRef.current.setPosition({ lat: sel.lat, lng: sel.lng });
+    // Leave room for the bottom sheet.
+    map.panTo({ lat: sel.lat - 0.003, lng: sel.lng });
+  }, [sel.lat, sel.lng, sel.nonce, map, google]);
+
+  useEffect(() => {
+    markerRef.current?.setIcon({
+      url:        `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(pinSvg(color, text))}`,
+      size:       new google.maps.Size(36, 48),
+      scaledSize: new google.maps.Size(36, 48),
+      anchor:     new google.maps.Point(18, 48),
+    });
+  }, [color, text, google]);
+
+  useEffect(() => () => { markerRef.current?.setMap(null); markerRef.current = null; }, []);
+  return null;
+}
+
+/** Score markers for the visible area from GET /scores/viewport. */
+function ViewportScoreMarkers({ onSelect }: { onSelect: (lat: number, lng: number, name?: string) => void }) {
+  const { map, google } = useMapContext();
+  const rawBounds = useMapStore((s) => s.viewportBounds);
+  // 4 dp ≈ 11 m: ignore sub-pixel jitter so identical views share a cache entry.
+  const key = rawBounds
+    ? [rawBounds.north, rawBounds.south, rawBounds.east, rawBounds.west].map((v) => v.toFixed(4)).join(',')
+    : null;
+  const debouncedKey = useDebouncedValue(key, VIEWPORT_DEBOUNCE_MS);
+  const bounds: ViewportBounds | null = useMemo(() => {
+    if (!debouncedKey) return null;
+    const [north, south, east, west] = debouncedKey.split(',').map(Number);
+    return { north, south, east, west };
+  }, [debouncedKey]);
+
+  const { data } = useQuery({
+    queryKey: ['viewport-scores', debouncedKey],
+    // React Query aborts the signal when the key changes (a newer viewport).
+    queryFn:  ({ signal }) => fetchViewportScores(bounds as ViewportBounds, signal),
+    enabled:  bounds !== null,
+    placeholderData: keepPreviousData,
+    staleTime: 5 * 60_000,
+    retry:     false,
+  });
+
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+
+  useEffect(() => {
+    const markers: ViewportMarker[] = (data?.markers ?? []).slice(0, MAX_VIEWPORT_MARKERS);
+    const created = markers.map((m) => {
+      const isArea = m.kind === 'location';
+      const svg    = markerSvg(m.color, m.score, isArea);
+      const size   = isArea ? 30 : 26;
+      const marker = new google.maps.Marker({
+        position: { lat: m.lat, lng: m.lng },
+        map,
+        icon: {
+          url:        `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
+          size:       new google.maps.Size(size, size),
+          scaledSize: new google.maps.Size(size, size),
+          anchor:     new google.maps.Point(size / 2, size / 2),
+        },
+        title:     `${m.location?.name ?? 'Area'}: ${m.score} (${m.label})`,
+        zIndex:    isArea ? 6 : 5,
+        optimized: true,
+      });
+      marker.addListener('click', () => onSelectRef.current(m.lat, m.lng, m.location?.name));
+      return marker;
+    });
+    return () => created.forEach((mk) => { google.maps.event.clearInstanceListeners(mk); mk.setMap(null); });
+  }, [data, map, google]);
+
+  return null;
+}
+
+/** Police / hospital pins near the map centre, filtered by the chips. */
+function EmergencyLayer() {
+  const showPolice   = useMapStore((s) => s.showPoliceLayer);
+  const showHospital = useMapStore((s) => s.showHospitalLayer);
+  const rawBounds    = useMapStore((s) => s.viewportBounds);
+  const userPosition = useMapStore((s) => s.userPosition);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const centreKey = rawBounds
+    ? `${((rawBounds.north + rawBounds.south) / 2).toFixed(3)},${((rawBounds.east + rawBounds.west) / 2).toFixed(3)}`
+    : null;
+  const debouncedCentre = useDebouncedValue(centreKey, VIEWPORT_DEBOUNCE_MS);
+  const type: EmergencyType | null =
+    showPolice && showHospital ? 'all' : showPolice ? 'police' : showHospital ? 'hospital' : null;
+
+  const centre = debouncedCentre ? debouncedCentre.split(',').map(Number) : null;
+  const centreInPune = centre !== null && inPune(centre[0], centre[1]);
+
+  const { data } = useQuery({
+    queryKey: ['emergency-services', type, debouncedCentre],
+    queryFn:  ({ signal }) => fetchEmergencyServices({
+      lat: (centre as number[])[0], lng: (centre as number[])[1],
+      radiusM: EMERGENCY_RADIUS_M, type: type as EmergencyType, limit: EMERGENCY_LIMIT,
+    }, signal),
+    enabled:   type !== null && centreInPune,
+    placeholderData: keepPreviousData,
+    staleTime: 10 * 60_000,
+    retry:     false,
+  });
+
+  if (type === null || !data) return null;
+
+  // Drop services the chips no longer allow (placeholder data may be from the other type).
+  const services: EmergencyMarker[] = data.services
+    .filter((s) => (s.kind === 'police' ? showPolice : showHospital))
+    .map((s) => ({
+      id: s.id, type: s.kind, name: s.name, lat: s.lat, lng: s.lng, phone: s.phone,
+      distanceKm: s.distanceM / 1000, womensHelpdesk: s.womenHelpdesk, is24hr: s.is24hr,
+      hasEmergencyWard: s.hasEmergencyWard,
+    }));
+
+  // Distance from the user when they are in Pune, else from the map centre (API value).
+  const userInPune = userPosition && inPune(userPosition.lat, userPosition.lng) ? userPosition : null;
+
+  return (
+    <>
+      {services.map((s) => (
+        <EmergencyPin
+          key={s.id}
+          service={s}
+          userPosition={userInPune}
+          isSelected={selectedId === s.id}
+          onSelect={setSelectedId}
+          onDeselect={() => setSelectedId(null)}
+        />
+      ))}
+    </>
+  );
+}
 
 function UserLocationDot() {
   const { map, google } = useMapContext();
@@ -231,25 +284,20 @@ function UserLocationDot() {
 
   useEffect(() => {
     if (!userPosition) return;
-
     const svg = `
 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
-  <circle cx="10" cy="10" r="9" fill="rgba(124,92,252,0.15)"
-    stroke="rgba(124,92,252,0.4)" stroke-width="1"/>
+  <circle cx="10" cy="10" r="9" fill="rgba(124,92,252,0.15)" stroke="rgba(124,92,252,0.4)" stroke-width="1"/>
   <circle cx="10" cy="10" r="5" fill="#7C5CFC" stroke="white" stroke-width="1.5"/>
 </svg>`.trim();
-
     const icon = {
       url:        `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
       size:       new google.maps.Size(20, 20),
       scaledSize: new google.maps.Size(20, 20),
       anchor:     new google.maps.Point(10, 10),
     };
-
     if (!markerRef.current) {
       markerRef.current = new google.maps.Marker({
-        position: userPosition, map, icon, zIndex: 30,
-        title: 'Your location', optimized: true,
+        position: userPosition, map, icon, zIndex: 30, title: 'Your location', optimized: true,
       });
     } else {
       markerRef.current.setPosition(userPosition);
@@ -261,12 +309,11 @@ function UserLocationDot() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 5 — TOP BAR
+// SECTION 3 — TOP BAR + LAYER CHIPS
 // ─────────────────────────────────────────────────────────────────────────────
 
 function TopBar({ onSearchTap }: { onSearchTap: () => void }) {
   const user = useUser();
-
   return (
     <div className="pointer-events-auto flex items-center gap-3">
       <button
@@ -283,13 +330,9 @@ function TopBar({ onSearchTap }: { onSearchTap: () => void }) {
           <circle cx="11" cy="11" r="8"/>
           <line x1="21" y1="21" x2="16.65" y2="16.65"/>
         </svg>
-        <span className="text-sm text-gray-500 flex-1 text-left">
-          Search any location…
-        </span>
+        <span className="text-sm text-gray-500 flex-1 text-left">Search any location…</span>
         <span className="text-[10px] font-mono text-gray-700 bg-white/[0.04]
-          px-2 py-0.5 rounded-md border border-white/[0.06]">
-          Pune
-        </span>
+          px-2 py-0.5 rounded-md border border-white/[0.06]">Pune</span>
       </button>
 
       <button
@@ -307,10 +350,6 @@ function TopBar({ onSearchTap }: { onSearchTap: () => void }) {
     </div>
   );
 }
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 6 — LAYER CHIPS
-// ─────────────────────────────────────────────────────────────────────────────
 
 function LayerChip({
   label, active, color, icon, onToggle,
@@ -338,25 +377,19 @@ function LayerChip({
 }
 
 function LayerChips() {
-  const router      = useRouter();
-  const mapMode     = useMapStore((s) => s.mapMode);
-  const setMapMode  = useMapStore((s) => s.setMapMode);
-  const showPolice  = useMapStore((s) => s.showPoliceLayer);
-  const showHospital = useMapStore((s) => s.showHospitalLayer);
+  const router         = useRouter();
+  const showPolice     = useMapStore((s) => s.showPoliceLayer);
+  const showHospital   = useMapStore((s) => s.showHospitalLayer);
   const togglePolice   = useMapStore((s) => s.togglePoliceLayer);
   const toggleHospital = useMapStore((s) => s.toggleHospitalLayer);
 
   return (
     <div className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-none">
       <LayerChip
-        label="Heatmap" active={mapMode === 'heatmap'} color="#F4A642"
-        onToggle={() => {
-          if (mapMode === 'heatmap') setMapMode('normal');
-          else router.push('/heatmap');
-        }}
+        label="Heatmap" active={false} color="#F4A642"
+        onToggle={() => router.push('/heatmap')}
         icon={
-          <svg viewBox="0 0 24 24" fill="currentColor"
-            className="w-3.5 h-3.5" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor" className="w-3.5 h-3.5" aria-hidden="true">
             <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10
               10-4.48 10-10S17.52 2 12 2zm-1 15v-4H7l5-8v4h4l-5 8z"/>
           </svg>
@@ -401,14 +434,13 @@ function LayerChips() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 7 — SCORE RING
+// SECTION 4 — SCORE RING
 // ─────────────────────────────────────────────────────────────────────────────
 
-function ScoreRing({ score, size = 72 }: { score: number; size?: number }) {
+function ScoreRing({ score, color, size = 72 }: { score: number; color: string; size?: number }) {
   const [displayed, setDisplayed] = useState(0);
-  const r     = (size - 8) / 2;
-  const circ  = r * 2 * Math.PI;
-  const color = scoreToColor(displayed);
+  const r      = (size - 8) / 2;
+  const circ   = r * 2 * Math.PI;
   const offset = circ - (displayed / 100) * circ;
 
   useEffect(() => {
@@ -418,18 +450,15 @@ function ScoreRing({ score, size = 72 }: { score: number; size?: number }) {
 
   return (
     <div className="relative flex-shrink-0" style={{ width: size, height: size }}>
-      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}
-        aria-hidden="true">
-        <circle cx={size/2} cy={size/2} r={r} fill="none"
-          stroke="rgba(255,255,255,0.06)" strokeWidth="7"/>
+      <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }} aria-hidden="true">
+        <circle cx={size/2} cy={size/2} r={r} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="7"/>
         <circle cx={size/2} cy={size/2} r={r} fill="none"
           stroke={color} strokeWidth="7" strokeLinecap="round"
           strokeDasharray={circ} strokeDashoffset={offset}
           style={{ transition: 'stroke-dashoffset 1.2s cubic-bezier(.4,0,.2,1), stroke .5s ease' }}/>
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-base font-bold font-mono leading-none"
-          style={{ color }}>
+        <span className="text-base font-bold font-mono leading-none" style={{ color }}>
           {Math.round(displayed)}
         </span>
         <span className="text-[9px] text-gray-600 mt-0.5">/ 100</span>
@@ -439,48 +468,47 @@ function ScoreRing({ score, size = 72 }: { score: number; size?: number }) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 8 — BOTTOM SHEET
+// SECTION 5 — BOTTOM SHEET
 // ─────────────────────────────────────────────────────────────────────────────
 
 type SheetSnap = 'hidden' | 'peek' | 'expanded';
 
-function BottomSheet({
-  pin,
-  onClose,
-}: {
-  pin:     SelectedPin | null;
-  onClose: () => void;
-}) {
-  const [snap, setSnap]     = useState<SheetSnap>('hidden');
-  const dragStartY          = useRef<number | null>(null);
-  const router              = useRouter();
+interface SheetProps {
+  sel:       Selection | null;
+  score:     PointScore | undefined;
+  isLoading: boolean;
+  error:     unknown;
+  onRetry:   () => void;
+  onClose:   () => void;
+}
+
+function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetProps) {
+  const [snap, setSnap] = useState<SheetSnap>('hidden');
+  const dragStartY      = useRef<number | null>(null);
+  const router          = useRouter();
 
   useEffect(() => {
-    if (pin) setSnap('peek');
-    else     setSnap('hidden');
-  }, [pin?.lat, pin?.lng]);
+    setSnap(sel ? 'peek' : 'hidden');
+  }, [sel?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const HEIGHTS: Record<SheetSnap, string> = {
-    hidden:   '0px',
-    peek:     '220px',
-    expanded: '68vh',
-  };
+  const HEIGHTS: Record<SheetSnap, string> = { hidden: '0px', peek: '220px', expanded: '68vh' };
 
-  const handleTouchStart = (e: React.TouchEvent) => {
-    dragStartY.current = e.touches[0].clientY;
-  };
+  const handleTouchStart = (e: React.TouchEvent) => { dragStartY.current = e.touches[0].clientY; };
   const handleTouchEnd = (e: React.TouchEvent) => {
     if (dragStartY.current === null) return;
     const dy = dragStartY.current - e.changedTouches[0].clientY;
     dragStartY.current = null;
-    if (dy > 40)       setSnap('expanded');
+    if (dy > 40) setSnap('expanded');
     else if (dy < -40) {
       if (snap === 'expanded') setSnap('peek');
       else { setSnap('hidden'); onClose(); }
     }
   };
 
-  const color = pin ? scoreToColor(pin.score) : '#6B7280';
+  const color = score?.color ?? NEUTRAL;
+  const topFactors = score
+    ? [...score.factors].sort((a, b) => b.contribution - a.contribution).slice(0, 4)
+    : [];
 
   return (
     <div
@@ -491,6 +519,7 @@ function BottomSheet({
       style={{ height: HEIGHTS[snap] }}
       role="region"
       aria-label="Location safety detail"
+      aria-busy={isLoading}
     >
       {/* Drag handle */}
       <div
@@ -503,43 +532,69 @@ function BottomSheet({
         aria-label={snap === 'expanded' ? 'Collapse' : 'Expand'}
         onKeyDown={(e) => e.key === 'Enter' && setSnap(snap === 'expanded' ? 'peek' : 'expanded')}
       >
-        <div className={`rounded-full bg-white/10 transition-all ${
-          snap === 'expanded' ? 'w-12 h-1' : 'w-10 h-1'
-        }`} />
+        <div className={`rounded-full bg-white/10 transition-all ${snap === 'expanded' ? 'w-12 h-1' : 'w-10 h-1'}`} />
       </div>
 
-      {pin && (
+      {sel && (
         <div className="flex flex-col h-full overflow-y-auto pb-4">
           {/* Header */}
-          <div className="flex items-start gap-4 px-5 py-3
-            border-b border-white/[0.06]">
-            <ScoreRing score={pin.score} />
-            <div className="flex-1 min-w-0">
-              <h2 className="text-base font-semibold text-white truncate">
-                {pin.name}
-              </h2>
-              <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                <span
-                  className="text-xs font-semibold px-2.5 py-0.5 rounded-full border"
-                  style={{
-                    color,
-                    borderColor: `${color}40`,
-                    background:  `${color}12`,
-                  }}
-                >
-                  {pin.category}
-                </span>
-                <span className="text-[10px] font-mono text-gray-700 bg-white/[0.04]
-                  px-2 py-0.5 rounded-md border border-white/[0.06]">
-                  {pin.isLive ? 'Live score' : 'Estimate'}
-                </span>
+          <div className="flex items-start gap-4 px-5 py-3 border-b border-white/[0.06]">
+            {score ? (
+              <ScoreRing score={score.score} color={color} />
+            ) : (
+              <div className="w-[72px] h-[72px] rounded-full border-[7px] border-white/[0.06] flex-shrink-0
+                flex items-center justify-center" aria-hidden="true">
+                {isLoading
+                  ? <span className="w-5 h-5 rounded-full border-2 border-violet-500/30 border-t-violet-400 animate-spin" />
+                  : <span className="text-gray-600 font-mono text-sm">—</span>}
               </div>
-              <p className="text-xs text-gray-500 mt-2 leading-relaxed line-clamp-2">
-                {pin.advice}
-              </p>
+            )}
+
+            <div className="flex-1 min-w-0">
+              <h2 className="text-base font-semibold text-white truncate">{sel.name}</h2>
+
+              {isLoading && (
+                <p className="text-xs text-gray-500 mt-2" role="status">Calculating safety score…</p>
+              )}
+
+              {!isLoading && error !== null && error !== undefined && (
+                <div className="mt-2" role="alert">
+                  <p className="text-xs text-red-300/90 leading-relaxed">{describeMapsError(error)}</p>
+                  <button
+                    onClick={onRetry}
+                    className="mt-2 h-7 px-3 rounded-lg text-[11px] font-medium bg-white/[0.06]
+                      border border-white/10 text-gray-300 hover:border-white/20"
+                  >
+                    Try again
+                  </button>
+                </div>
+              )}
+
+              {score && (
+                <>
+                  <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                    <span
+                      className="text-xs font-semibold px-2.5 py-0.5 rounded-full border"
+                      style={{ color, borderColor: `${color}40`, background: `${color}12` }}
+                    >
+                      {score.label}
+                    </span>
+                    <span className="text-[10px] font-mono text-gray-700 bg-white/[0.04]
+                      px-2 py-0.5 rounded-md border border-white/[0.06]">
+                      {score.dataBasis.source === 'live' ? 'Live score' : 'Stored score'}
+                    </span>
+                    {score.dataBasis.includesSampleData && (
+                      <span className="text-[10px] font-mono text-amber-400/80 bg-amber-400/[0.06]
+                        px-2 py-0.5 rounded-md border border-amber-400/20">
+                        Sample data
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-500 mt-2 leading-relaxed line-clamp-2">{score.advice}</p>
+                </>
+              )}
             </div>
 
-            {/* Close */}
             <button
               onClick={onClose}
               aria-label="Close"
@@ -547,8 +602,7 @@ function BottomSheet({
                 justify-center hover:bg-white/10 transition-colors flex-shrink-0
                 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                strokeWidth="2" strokeLinecap="round"
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
                 className="w-3.5 h-3.5 text-gray-500" aria-hidden="true">
                 <line x1="18" y1="6" x2="6" y2="18"/>
                 <line x1="6" y1="6" x2="18" y2="18"/>
@@ -557,62 +611,58 @@ function BottomSheet({
           </div>
 
           {/* Expanded content */}
-          {snap === 'expanded' && (
+          {snap === 'expanded' && score && (
             <div className="px-5 py-4 border-b border-white/[0.04]">
-              <p className="text-[10px] font-medium text-gray-600
-                uppercase tracking-widest mb-3">
-                Safety factors
+              <p className="text-[10px] font-medium text-gray-600 uppercase tracking-widest mb-3">
+                Top safety factors
               </p>
-              {(pin.factors
-                ? pin.factors.map((f) => ({ label: f.label, value: Math.round(f.normalisedValue * 100) }))
-                : [
-                    { label: 'Street lighting',  value: Math.min(100, pin.score + 8)  },
-                    { label: 'Police proximity', value: Math.min(100, pin.score + 3)  },
-                    { label: 'Crime history',    value: Math.max(0,   pin.score - 12) },
-                    { label: 'Community safety', value: Math.min(100, pin.score + 5)  },
-                  ]
-              ).map(({ label, value }) => (
-                <div key={label} className="flex items-center gap-2 mb-2.5">
-                  <span className="text-xs text-gray-600 w-28 flex-shrink-0">
-                    {label}
-                  </span>
-                  <div className="flex-1 h-1.5 bg-white/[0.05] rounded-full overflow-hidden">
-                    <div
-                      className="h-full rounded-full"
-                      style={{ width: `${value}%`, background: color,
-                        transition: 'width 1s ease' }}
-                    />
+              {topFactors.map((f) => {
+                const value = Math.round(f.normalisedValue * 100);
+                return (
+                  <div key={f.name} className="flex items-center gap-2 mb-2.5">
+                    <span className="text-xs text-gray-600 w-32 flex-shrink-0 truncate">{f.label}</span>
+                    <div className="flex-1 h-1.5 bg-white/[0.05] rounded-full overflow-hidden">
+                      <div className="h-full rounded-full"
+                        style={{ width: `${value}%`, background: color, transition: 'width 1s ease' }} />
+                    </div>
+                    <span className="text-[10px] font-mono w-6 text-right" style={{ color }}>{value}</span>
                   </div>
-                  <span className="text-[10px] font-mono w-6 text-right"
-                    style={{ color }}>
-                    {value}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
+              <div className="mt-3 flex flex-col gap-1 text-[11px] text-gray-500">
+                {score.nearestPoliceStation && (
+                  <p>Police: {score.nearestPoliceStation.name} · {formatDistance(score.nearestPoliceStation.distanceM)}</p>
+                )}
+                {score.nearestHospital && (
+                  <p>Hospital: {score.nearestHospital.name} · {formatDistance(score.nearestHospital.distanceM)}</p>
+                )}
+                <p className="text-gray-700">
+                  Based on {score.dataBasis.crimeRecords} crime records and {score.dataBasis.userReports} reports
+                  within {formatDistance(score.dataBasis.radiusM)}.
+                </p>
+              </div>
             </div>
           )}
 
           {/* Area detail link (D8) */}
-          {pin.area && (
+          {score?.location && (
             <button
-              onClick={() => router.push(`/location/${pin.area!.id}`)}
+              onClick={() => router.push(`/location/${score.location!.id}`)}
               className="mx-5 mt-3 h-9 rounded-xl text-xs font-medium
                 flex items-center justify-between px-3
                 bg-white/[0.04] border border-white/10 text-gray-300
                 hover:border-white/20 transition-all"
-              aria-label={`View details for ${pin.area.name}`}
+              aria-label={`View details for ${score.location.name}`}
             >
-              <span>Area details: {pin.area.name}</span>
-              <span className="text-gray-600 font-mono">
-                {pin.area.distanceM < 1000 ? `${pin.area.distanceM} m` : `${(pin.area.distanceM / 1000).toFixed(1)} km`} →
-              </span>
+              <span>Area details: {score.location.name}</span>
+              <span className="text-gray-600 font-mono">{formatDistance(score.location.distanceM)} →</span>
             </button>
           )}
 
           {/* Action buttons */}
           <div className="px-5 py-4 flex gap-3 mt-auto">
             <a
-              href={`https://maps.google.com/?q=${pin.lat},${pin.lng}`}
+              href={`https://maps.google.com/?q=${sel.lat},${sel.lng}`}
               target="_blank" rel="noopener noreferrer"
               className="flex-1 h-9 rounded-xl text-xs font-medium
                 flex items-center justify-center gap-1.5
@@ -629,7 +679,7 @@ function BottomSheet({
             </a>
             <button
               onClick={() => router.push(
-                `/report?lat=${pin.lat}&lng=${pin.lng}&location=${encodeURIComponent(pin.name)}`
+                `/report?lat=${sel.lat}&lng=${sel.lng}&location=${encodeURIComponent(sel.name)}`,
               )}
               className="flex-1 h-9 rounded-xl text-xs font-medium
                 bg-violet-600/90 hover:bg-violet-500 transition-colors
@@ -646,18 +696,18 @@ function BottomSheet({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 9 — LIVE TICKER
+// SECTION 6 — SAMPLE INCIDENT TICKER (not live data)
+// Replaced by GET /reports/recent in the reports task.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const MOCK_INCIDENTS = [
-  { type: 'Score update', area: 'Aundh → 84',    time: '9s ago',  color: '#7ECBA1' },
-  { type: 'Harassment',   area: 'FC Road',        time: '4m ago',  color: '#F4A642' },
-  { type: 'Theft',        area: 'Budhwar Peth',   time: '14m ago', color: '#E05C5C' },
-  { type: 'Score update', area: 'Kothrud → 71',   time: '22m ago', color: '#7ECBA1' },
-  { type: 'Stalking',     area: 'Koregaon Park',  time: '31m ago', color: '#F4A642' },
+  { type: 'Harassment', area: 'FC Road',       color: '#F4A642' },
+  { type: 'Theft',      area: 'Budhwar Peth',  color: '#E05C5C' },
+  { type: 'Stalking',   area: 'Koregaon Park', color: '#F4A642' },
+  { type: 'Harassment', area: 'Swargate',      color: '#F4A642' },
 ];
 
-function LiveTicker() {
+function SampleTicker() {
   const [idx, setIdx] = useState(0);
   useEffect(() => {
     const id = setInterval(() => setIdx((i) => (i + 1) % MOCK_INCIDENTS.length), 3500);
@@ -665,76 +715,77 @@ function LiveTicker() {
   }, []);
   const inc = MOCK_INCIDENTS[idx];
   return (
-    <div className="flex items-center gap-3 py-2">
-      <div className="flex items-center gap-1.5 flex-shrink-0">
-        <div className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse"
-          aria-hidden="true" />
-        <span className="text-[10px] font-mono font-semibold text-red-500
-          tracking-widest">
-          LIVE
-        </span>
-      </div>
+    <div className="flex items-center gap-3 py-2" aria-label="Sample incidents (example content, not live)">
+      <span className="text-[10px] font-mono font-semibold text-gray-600 tracking-widest
+        border border-white/10 rounded px-1.5 py-0.5 flex-shrink-0">
+        SAMPLE
+      </span>
       <div className="w-px h-4 bg-white/[0.06]" aria-hidden="true" />
-      <p className="text-xs text-gray-500 truncate" aria-live="polite" aria-atomic="true">
+      <p className="text-xs text-gray-600 truncate">
         <span style={{ color: inc.color }}>{inc.type}</span>
         {' — '}{inc.area}
-        <span className="text-gray-700 ml-2 font-mono text-[10px]">{inc.time}</span>
+        <span className="text-gray-700 ml-2 text-[10px]">example</span>
       </p>
     </div>
   );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 10 — DASHBOARD PAGE
+// SECTION 7 — PAGE
 // ─────────────────────────────────────────────────────────────────────────────
 
 function DashboardPageContent() {
-  const router      = useRouter();
-  const sosIsActive = useSosIsActive();
-
-  const [selectedPin, setSelectedPin] = useState<SelectedPin | null>(null);
+  const router       = useRouter();
+  const sosIsActive  = useSosIsActive();
+  const mapCtx       = useOptionalMapContext();
   const searchParams = useSearchParams();
 
-  // Auto-drop a pin when navigated from search page with lat/lng params
-  useEffect(() => {
-    const lat  = parseFloat(searchParams.get('lat')  ?? '');
-    const lng  = parseFloat(searchParams.get('lng')  ?? '');
-    const name = searchParams.get('locationName') ?? '';
+  const [sel, setSel] = useState<Selection | null>(null);
+  const nonceRef = useRef(0);
 
-    if (!isNaN(lat) && !isNaN(lng)) {
-      const score = mockScoreFromCoords(lat, lng);
-      setSelectedPin({
-        lat,
-        lng,
-        name:     name || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
-        score,
-        category: scoreToCategory(score),
-        color:    scoreToColor(score),
-        advice:   scoreToAdvice(score),
+  /** Select a point: show the pin + sheet at once, name it asynchronously. */
+  const selectPoint = useCallback((lat: number, lng: number, knownName?: string) => {
+    const nonce = ++nonceRef.current;
+    setSel({ lat, lng, name: knownName || `${lat.toFixed(4)}, ${lng.toFixed(4)}`, nonce });
+    if (!knownName) {
+      void reverseGeocode(lat, lng).then((name) => {
+        if (name) setSel((prev) => (prev && prev.nonce === nonce ? { ...prev, name } : prev));
       });
     }
+  }, []);
+
+  const scoreQuery = useQuery({
+    queryKey: ['point-score', sel?.lat.toFixed(6), sel?.lng.toFixed(6)],
+    queryFn:  ({ signal }) => fetchPointScore((sel as Selection).lat, (sel as Selection).lng, signal),
+    enabled:  sel !== null,
+    staleTime: 5 * 60_000,
+    retry:     false,
+  });
+
+  // Pin from /search: /dashboard?lat=…&lng=…&locationName=…
+  useEffect(() => {
+    const lat  = parseFloat(searchParams.get('lat') ?? '');
+    const lng  = parseFloat(searchParams.get('lng') ?? '');
+    const name = searchParams.get('locationName') ?? undefined;
+    if (!isNaN(lat) && !isNaN(lng)) selectPoint(lat, lng, name);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Try to access MapContext (available after MapCanvas is ready)
-  let mapContextAvailable = false;
-  try {
-    // eslint-disable-next-line react-hooks/rules-of-hooks
-    useMapContext();
-    mapContextAvailable = true;
-  } catch {
-    mapContextAvailable = false;
-  }
+  const handleClose = useCallback(() => setSel(null), []);
 
-  const handleClose = useCallback(() => setSelectedPin(null), []);
+  const pinColor = scoreQuery.data?.color ?? NEUTRAL;
+  const pinText  = scoreQuery.data ? String(scoreQuery.data.score) : scoreQuery.isError ? '!' : '…';
 
   return (
     <>
-      {/* Map overlays — only when context is ready */}
-      {mapContextAvailable && (
+      {/* Map overlays — only once the map exists */}
+      {mapCtx && (
         <>
-          <MapClickHandler onLocationSelected={setSelectedPin} />
+          <MapClickHandler onPick={selectPoint} />
+          <ViewportScoreMarkers onSelect={selectPoint} />
+          <EmergencyLayer />
           <UserLocationDot />
+          {sel && <SelectedPinMarker sel={sel} color={pinColor} text={pinText} />}
         </>
       )}
 
@@ -743,9 +794,7 @@ function DashboardPageContent() {
         className="absolute inset-0 flex flex-col justify-between pb-16 pointer-events-none"
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 64px)' }}
       >
-        {/* Top area */}
         <div className="p-3 flex flex-col gap-2.5">
-          {/* SOS active banner */}
           {sosIsActive && (
             <button
               onClick={() => router.push('/sos')}
@@ -754,25 +803,21 @@ function DashboardPageContent() {
                 hover:bg-red-500/15 transition-all backdrop-blur-md"
               aria-label="View active SOS"
             >
-              <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse
-                flex-shrink-0" aria-hidden="true"/>
+              <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse flex-shrink-0" aria-hidden="true"/>
               <span className="text-sm font-medium text-red-400 flex-1 text-left">
                 SOS alert is active — tap to view
               </span>
             </button>
           )}
 
-          {/* Search bar */}
           <TopBar onSearchTap={() => router.push('/search')} />
 
-          {/* Layer chips */}
           <div className="pointer-events-auto">
             <LayerChips />
           </div>
         </div>
 
-        {/* Tap hint — show only when no pin selected */}
-        {!selectedPin && (
+        {!sel && (
           <div className="flex flex-col items-center gap-2 pb-4 pointer-events-none">
             <div className="flex items-center gap-2 bg-[#161B25]/80 backdrop-blur-md
               border border-white/10 rounded-full px-4 py-2 shadow-lg">
@@ -780,20 +825,23 @@ function DashboardPageContent() {
                 strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
                 className="w-3.5 h-3.5" aria-hidden="true">
                 <path d="M9 11l3 3L22 4"/>
-                <path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5
-                  a2 2 0 012-2h11"/>
+                <path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/>
               </svg>
-              <span className="text-xs text-gray-500">
-                Tap anywhere on the map to check safety
-              </span>
+              <span className="text-xs text-gray-500">Tap anywhere on the map to check safety</span>
             </div>
-            <LiveTicker />
+            <SampleTicker />
           </div>
         )}
 
-        {/* Bottom sheet */}
         <div className="relative">
-          <BottomSheet pin={selectedPin} onClose={handleClose} />
+          <BottomSheet
+            sel={sel}
+            score={scoreQuery.data}
+            isLoading={scoreQuery.isFetching && !scoreQuery.data}
+            error={scoreQuery.error}
+            onRetry={() => void scoreQuery.refetch()}
+            onClose={handleClose}
+          />
         </div>
       </div>
     </>

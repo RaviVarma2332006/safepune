@@ -39,6 +39,14 @@ export function useMapContext(): MapContextValue {
   return ctx;
 }
 
+/**
+ * Non-throwing variant: null until the map is ready. Use it in a page to
+ * decide whether to mount map-bound children (which then call useMapContext).
+ */
+export function useOptionalMapContext(): MapContextValue | null {
+  return useContext(MapContext);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 2 — CONSTANTS
 // ─────────────────────────────────────────────────────────────────────────────
