@@ -458,9 +458,10 @@ Public (D4), rate-limited to 20 requests/min per IP. snake_case on the wire.
 `{provider: "osm"|"google", modes: ["walking","two_wheeler","driving"]}`. The page only offers these modes. Transit isn't supported: Valhalla's public server has no transit data for Pune (it returns error 170).
 
 ### `POST /routes/suggest`
-Body (strict): `{origin, destination, mode = "walking", hour?}`
+Body (strict): `{origin, destination, mode = "walking", hour?, ticket?}`
 - `origin` and `destination` are 2–200 chars, either `"lat,lng"` or place text. Text resolves through the `/maps/search` logic (seeded locations first, then Photon); the first result wins.
 - `hour` is 0–23 and defaults to the current IST hour.
+- `ticket` is an optional client-chosen UUID; while the request waits, `GET /routes/queue/{ticket}` reports its position.
 
 Errors (envelope `{success:false, error:{code, message, fields?, correlationId}}`):
 
@@ -475,26 +476,46 @@ Errors (envelope `{success:false, error:{code, message, fields?, correlationId}}
 | 502 | `ROUTING_PROVIDER_ERROR` | the provider refused (e.g. Google: billing or API not enabled, or the key is missing or restricted; the message names what is missing) |
 | 503 | `ROUTING_UNAVAILABLE` | the provider is unreachable, timed out (8 s) or returned 5xx |
 | 503 | `GEOCODER_UNAVAILABLE` | place search is down and the text couldn't be resolved |
+| 503 | `ROUTES_BUSY` | 20 requests are already waiting in the planning queue |
+| 503 | `SCORING_UNAVAILABLE` | not a single sample could be scored (database down or overloaded) |
+| 499 | `CLIENT_CLOSED_REQUEST` | the client disconnected while queued; the plan never ran (nobody receives this) |
+
+A provider answer SafePune can't read, or any unexpected provider failure, is a `502 ROUTING_PROVIDER_ERROR`, never a 500. Any endpoint that hits a transient database error (pool wait or connect timeout, statement timeout, dropped connection) answers `503 DATABASE_BUSY`. Every 5xx is written to `apps/api/logs/error.log` (git-ignored, rotated at 5 MB, 3 old files): one JSON line with the correlation id, the path with ids masked, the code, the error and its cause as name, driver code, sanitised message and stack frames.
 
 Response `data`:
 - `origin` and `destination` are `{query, name, lat, lng, source: "coordinates"|"safepune"|"photon"|"nominatim"}`.
 - Also returned: `mode`, `hour`, `provider`, `computed_at`, and `timing_ms {resolve, routing, scoring, total, samples_scored}`.
+- `partial` (bool), `samples_skipped`, `samples_unscored`, `routes_dropped`: see "Failure handling" below. `queue {position_at_arrival, waited_ms}`: 0 / 0 when planning started at once.
 - `routes[]` holds up to 3 routes, sorted by `avg_score` desc then duration; `rank` 1 is first. Each route has:
   - `id`, `rank`, `mode`, `variant` (true when built by routing via a point offset 400 m from the straight line, used when the provider returns fewer than 2 routes), `tags` (`safest` = highest avg, `fastest` = lowest duration, `balanced` = among the others, the best combined score+time rank that is at least as safe as the fastest and no slower than the safest).
   - `distance_m`, `duration_s`, `avg_score`, `min_score`, and `level`/`label`/`color` (same scale as `GET /scores`).
   - `summary`, e.g. "Passes 2 police stations and 1 hospital within 300 m; weakest stretch near FC Road (score 59)."
-  - `police_nearby`, `hospitals_nearby` (counts within 300 m), and `weakest {lat, lng, score, name|null}`.
+  - `police_nearby`, `hospitals_nearby` (counts within 300 m; `null` when that lookup failed), and `weakest {lat, lng, score, name|null}`.
   - `polyline` as `[[lat, lng], …]`, simplified to ≤ 200 points.
   - `samples[] {lat, lng, score, color, polyline_index}`: the stretch from `polyline_index` to the next sample's index is coloured `color`.
 
 How it works:
 
 1. **Sampling.** A point every 250 m, capped at 40 per route (wider spacing for long routes). Samples are de-duplicated at 3 decimals.
-2. **Scoring.** Samples are scored with the same live scorer as `GET /scores`, with concurrency 8 and its 5-minute Redis cache. This is not one SQL batch.
-3. **Caching.** Results are cached in Redis for 10 minutes under `routes:v1:{provider}:{mode}:{o_lat3,o_lng3}:{d_lat3,d_lng3}:h{hour}`. The `X-Cache` and `X-Response-Time-Ms` headers are set.
+2. **Scoring.** Samples are scored with the same live scorer as `GET /scores`, 4 at a time per plan, with its 5-minute Redis cache. This is not one SQL batch.
+3. **Caching.** Complete results (`partial: false`) are cached in Redis for 10 minutes under `routes:v1:{provider}:{mode}:{o_lat3,o_lng3}:{d_lat3,d_lng3}:h{hour}`. The `X-Cache` and `X-Response-Time-Ms` headers are set.
 4. **Providers.** `ROUTING_PROVIDER`:
    - `osm` (default): `VALHALLA_URL`, public `valhalla1.openstreetmap.de`. Costing: pedestrian, motor_scooter or auto. Calls use `alternates: 2`, the `GEOCODER_USER_AGENT` User-Agent and an 8 s timeout, and start at least 1 s apart per API process. Failed calls are not retried.
    - `google`: Routes API `computeRoutes`, using `GOOGLE_ROUTES_URL`, `GOOGLE_MAPS_SERVER_KEY` and a field mask, with `computeAlternativeRoutes`.
+5. **Planning queue.** Cache hits answer at once. Everything else runs in a per-process FIFO queue: 2 plans at a time, up to 20 waiting (then `503 ROUTES_BUSY`). A request whose client disconnects while waiting is dropped. Before planning, a request that waited checks the cache again, in case the same trip was just planned.
+6. **Failure handling** (never a generic 500):
+   - provider candidates with a missing field or an undecodable polyline are dropped (`routes_dropped`);
+   - a failed variant is dropped (`routes_dropped`);
+   - a sample whose score lookup fails is skipped (`samples_skipped`). It is retried first, twice, after about 0.25 s and 1 s, when the error is transient, e.g. the DB pool's 3 s wait;
+   - scoring has a 12 s budget: after that the routes come back scored so far (`samples_unscored`);
+   - a route with no scored sample is dropped;
+   - the police and hospital lookups share the same budget and give `null` counts on failure;
+   - `partial` is true when any of these happened;
+   - nothing scored at all gives `503 SCORING_UNAVAILABLE`.
+
+### `GET /routes/queue/{ticket}`
+Public, 120 requests/min per IP, `Cache-Control: no-store`. `ticket` must be a UUID (else `400 VALIDATION_ERROR`).
+`{state: "waiting", position, planning, waiting}` (`position` 1 = next) | `{state: "planning", planning, waiting}` | `{state: "unknown", planning, waiting}` (finished, never seen, or another API process). The routes page polls it every 1.5 s while "Planning routes…" is shown.
 
 ## 13. Page access, session marker and auth hardening (2026-12-23)
 

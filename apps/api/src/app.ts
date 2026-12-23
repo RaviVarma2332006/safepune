@@ -31,8 +31,9 @@ import compression from 'compression';
 import cookieParser from 'cookie-parser';
 import { v4 as uuidv4 } from 'uuid';
 
-import { env } from '@/lib/env';
+import { env, isTest } from '@/lib/env';
 import { createErrorHandler } from '@/middleware/error-handler';
+import { createErrorLog } from '@/lib/error-log';
 import { httpLogger } from '@/lib/logger';
 import { db, correlationStore } from '@/lib/db';
 import { redis } from '@/lib/redis';
@@ -197,7 +198,8 @@ export function createApp(): Application {
   // Must have 4 parameters — Express identifies it as an error handler by arity
   // `type` is set by body-parser, e.g. 'entity.parse.failed' for malformed JSON.
   // `fields` is set by ApiError for VALIDATION_ERROR (lib/errors.ts).
-  app.use(createErrorHandler(env.NODE_ENV));
+  // 5xx also go to apps/api/logs/error.log (not under Jest).
+  app.use(createErrorHandler(env.NODE_ENV, isTest ? undefined : createErrorLog()));
 
   return app;
 }

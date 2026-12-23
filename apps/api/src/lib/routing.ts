@@ -13,9 +13,12 @@
  *
  * Errors: RoutingError.kind
  *   unavailable  network error / timeout / 5xx   → 503 ROUTING_UNAVAILABLE
- *   provider     the provider refused (auth, billing, quota, bad request)
- *                                                 → 502 ROUTING_PROVIDER_ERROR
+ *   provider     the provider refused (auth, billing, quota, bad request),
+ *                or answered in a shape we can't read → 502 ROUTING_PROVIDER_ERROR
  *   no_route     no path between the points      → 422 NO_ROUTE
+ *
+ * Provider bodies are parsed defensively: a candidate with a missing field
+ * or an undecodable polyline is dropped (counted in `dropped`), never thrown.
  */
 
 import { env } from '@/lib/env';
@@ -36,10 +39,17 @@ export interface CandidateRoute {
   path:      LatLng[];
 }
 
+export interface ProviderRoutes {
+  /** Usable routes, best first. */
+  routes:  CandidateRoute[];
+  /** Candidates the provider sent that could not be read (bad shape / polyline). */
+  dropped: number;
+}
+
 export interface RoutingProvider {
   readonly name: 'osm' | 'google';
-  /** Routes from origin to destination, optionally through one via point. Best first. */
-  getRoutes(origin: Point, destination: Point, mode: RouteMode, via?: Point): Promise<CandidateRoute[]>;
+  /** Routes from origin to destination, optionally through one via point. */
+  getRoutes(origin: Point, destination: Point, mode: RouteMode, via?: Point): Promise<ProviderRoutes>;
 }
 
 export class RoutingError extends Error {
@@ -88,10 +98,6 @@ const VALHALLA_COSTING: Record<RouteMode, string> = {
   driving:     'auto',
 };
 
-interface ValhallaTrip {
-  summary: { length: number; time: number };
-  legs:    Array<{ shape: string }>;
-}
 
 /** Serialises requests so starts are ≥ 1 s apart (per process). */
 let valhallaQueue: Promise<void> = Promise.resolve();
@@ -106,13 +112,49 @@ function valhallaSlot(): Promise<void> {
   return slot;
 }
 
-function tripToCandidate(t: ValhallaTrip): CandidateRoute {
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+/** A usable route has finite distance/time and a path of at least 2 points. */
+function candidate(distanceM: unknown, durationS: unknown, path: LatLng[]): CandidateRoute | null {
+  if (!isNum(distanceM) || !isNum(durationS) || path.length < 2) return null;
+  return { distanceM: Math.round(distanceM), durationS: Math.round(durationS), path };
+}
+
+function safeDecode(encoded: unknown, precision: number): LatLng[] | null {
+  if (typeof encoded !== 'string' || encoded.length === 0) return null;
+  try { return decodePolyline(encoded, precision); } catch { return null; }
+}
+
+/** Valhalla trip → candidate, or null when any part is missing or malformed. */
+export function tripToCandidate(t: unknown): CandidateRoute | null {
+  if (!isRecord(t) || !isRecord(t.summary) || !Array.isArray(t.legs) || t.legs.length === 0) return null;
   const path: LatLng[] = [];
   for (const leg of t.legs) {
-    const pts = decodePolyline(leg.shape, 6);
+    const pts = isRecord(leg) ? safeDecode(leg.shape, 6) : null;
+    if (!pts) return null;
     path.push(...(path.length ? pts.slice(1) : pts));
   }
-  return { distanceM: Math.round(t.summary.length * 1000), durationS: Math.round(t.summary.time), path };
+  const length = t.summary.length;
+  return candidate(isNum(length) ? length * 1000 : length, t.summary.time, path);
+}
+
+/** Google route → candidate, or null. */
+export function googleToCandidate(r: unknown): CandidateRoute | null {
+  if (!isRecord(r)) return null;
+  const path = safeDecode(isRecord(r.polyline) ? r.polyline.encodedPolyline : undefined, 5);
+  if (!path) return null;
+  const duration = typeof r.duration === 'string' ? parseFloat(r.duration) : NaN;   // "165s"
+  return candidate(r.distanceMeters, duration, path);
+}
+
+function collect(raw: unknown[], toCandidate: (x: unknown) => CandidateRoute | null): ProviderRoutes {
+  const routes: CandidateRoute[] = [];
+  for (const x of raw) {
+    const c = toCandidate(x);
+    if (c) routes.push(c);
+  }
+  return { routes, dropped: raw.length - routes.length };
 }
 
 const valhalla: RoutingProvider = {
@@ -132,16 +174,24 @@ const valhalla: RoutingProvider = {
       ...(via ? {} : { alternates: 2 }),
       directions_type: 'none',
     }, {});
-    const body = json as { trip?: ValhallaTrip; alternates?: Array<{ trip: ValhallaTrip }>; error_code?: number; error?: string } | null;
-    mapsLogger.info({ provider: 'valhalla', mode, via: !!via, status, ms: Date.now() - started, routes: body?.trip ? 1 + (body.alternates?.length ?? 0) : 0 }, 'routing request');
+    const body = isRecord(json) ? json : null;
+    const alternates = Array.isArray(body?.alternates) ? body.alternates : [];
+    mapsLogger.info({ provider: 'valhalla', mode, via: !!via, status, ms: Date.now() - started, routes: body?.trip ? 1 + alternates.length : 0 }, 'routing request');
     if (status !== 200 || !body?.trip) {
+      const errorCode = typeof body?.error_code === 'number' ? body.error_code : null;
+      const errorText = typeof body?.error === 'string' ? body.error.slice(0, 200) : '';
       // 442 = no path, 170/171 = unconnected / no suitable edges near a point.
-      if (body?.error_code && [170, 171, 442, 443].includes(body.error_code)) {
-        throw new RoutingError('no_route', 'osm', `No ${mode.replace('_', '-')} route between these points (${body.error ?? 'no path'})`);
+      if (errorCode !== null && [170, 171, 442, 443].includes(errorCode)) {
+        throw new RoutingError('no_route', 'osm', `No ${mode.replace('_', '-')} route between these points (${errorText || 'no path'})`);
       }
-      throw new RoutingError('provider', 'osm', `Valhalla rejected the request (HTTP ${status}${body?.error ? `: ${body.error}` : ''})`);
+      throw new RoutingError('provider', 'osm', `Valhalla rejected the request (HTTP ${status}${errorText ? `: ${errorText}` : ''})`);
     }
-    return [body.trip, ...(body.alternates ?? []).map((a) => a.trip)].map(tripToCandidate);
+    const result = collect([body.trip, ...alternates.map((a) => (isRecord(a) ? a.trip : null))], tripToCandidate);
+    if (result.routes.length === 0) {
+      throw new RoutingError('provider', 'osm', 'Valhalla answered with a route in an unexpected format');
+    }
+    if (result.dropped) mapsLogger.warn({ provider: 'valhalla', dropped: result.dropped }, 'unreadable routes dropped');
+    return result;
   },
 };
 
@@ -154,7 +204,6 @@ const GOOGLE_MODE: Record<RouteMode, string> = {
 };
 
 interface GoogleError { error?: { code?: number; status?: string; message?: string; details?: Array<{ reason?: string }> } }
-interface GoogleRoutes { routes?: Array<{ distanceMeters?: number; duration?: string; polyline?: { encodedPolyline?: string } }> }
 
 const latLng = (p: Point) => ({ location: { latLng: { latitude: p.lat, longitude: p.lng } } });
 
@@ -208,13 +257,14 @@ const google: RoutingProvider = {
       const tag = reason ? `${gStatus}/${reason}` : gStatus;
       throw new RoutingError('provider', 'google', `Google Routes API refused the request (${tag}). ${need}${gMessage ? ` Google said: "${gMessage}"` : ''}`.trim());
     }
-    const routes = (json as GoogleRoutes | null)?.routes ?? [];
-    if (routes.length === 0) throw new RoutingError('no_route', 'google', `No ${mode.replace('_', '-')} route between these points`);
-    return routes.map((r) => ({
-      distanceM: r.distanceMeters ?? 0,
-      durationS: Math.round(parseFloat(r.duration ?? '0')),   // "165s"
-      path:      decodePolyline(r.polyline?.encodedPolyline ?? '', 5),
-    }));
+    const raw = isRecord(json) && Array.isArray(json.routes) ? json.routes : [];
+    if (raw.length === 0) throw new RoutingError('no_route', 'google', `No ${mode.replace('_', '-')} route between these points`);
+    const result = collect(raw, googleToCandidate);
+    if (result.routes.length === 0) {
+      throw new RoutingError('provider', 'google', 'Google Routes answered with a route in an unexpected format');
+    }
+    if (result.dropped) mapsLogger.warn({ provider: 'google-routes', dropped: result.dropped }, 'unreadable routes dropped');
+    return result;
   },
 };
 

@@ -503,9 +503,9 @@ export interface RouteOption {
   label:           string;
   color:           string;
   summary:         string;
-  /** police stations / hospitals within 300 m of the route */
-  policeNearby:    number;
-  hospitalsNearby: number;
+  /** police stations / hospitals within 300 m of the route; null when the lookup failed */
+  policeNearby:    number | null;
+  hospitalsNearby: number | null;
   weakest:         { lat: number; lng: number; score: number; name: string | null } | null;
   /** [lat, lng] pairs, simplified to ≤ 200 points */
   polyline:        [number, number][];
@@ -518,6 +518,8 @@ export interface RouteSuggestRequest {
   destination: string;
   mode:        TransportMode;
   hour?:       number;
+  /** Client-chosen UUID, so GET /routes/queue/:ticket can report this request's position */
+  ticket?:     string;
 }
 
 export interface RouteEndpoint {
@@ -537,7 +539,22 @@ export interface RouteSuggestResponse {
   provider:    'osm' | 'google';
   routes:      RouteOption[];
   computedAt:  string;
+  /** true when samples were skipped / not reached, routes dropped or nearby counts missing */
+  partial:         boolean;
+  samplesSkipped:  number;
+  samplesUnscored: number;
+  routesDropped:   number;
+  queue:       { positionAtArrival: number; waitedMs: number };
   timingMs:    { resolve: number; routing: number; scoring: number; total: number; samplesScored: number };
+}
+
+/** GET /api/v1/routes/queue/:ticket — where a pending route request is */
+export interface RouteQueueStatus {
+  state:    'waiting' | 'planning' | 'unknown';
+  /** 1 = next to start (only while waiting) */
+  position?: number;
+  planning: number;
+  waiting:  number;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

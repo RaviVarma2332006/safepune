@@ -69,6 +69,8 @@ Before a demo, run `npm run preflight`. It checks the Docker containers, Redis, 
 
 Before and after a demo, run `npm run demo:reset`. It clears the OTP limits of the demo phones, cancels open SOS alerts of the demo users, deletes reports filed by demo users in the last 24 hours whose description starts with `[TEST]`, and restores Ananya's seeded contacts and language. It refuses to run with `NODE_ENV=production` or against a non-local database. The full 5-minute walkthrough, with a troubleshooting table, is in [docs/demo-script.md](docs/demo-script.md).
 
+`npm run demo:warm` (or `npm run preflight -- --warm`) pre-computes the demo's route pairs, a score and every heatmap chip, one request after another, and keeps them cached for 6 hours. `scripts/routes-load-test.js` fires 10 uncached route requests while the CPU is busy and reports the 5xx count. Every API 5xx is also written to `apps/api/logs/error.log` (git-ignored) with its correlation id.
+
 ## Demo accounts and OTP login
 
 Login is by phone number and a one-time code. In development `SMS_PROVIDER=console`, so no SMS is sent: the code is printed in a boxed "SMS (SMS_PROVIDER=console, not actually sent)" block in the API terminal (the `npm run dev` output). The API rate-limits OTP requests per phone, with a 60-second cooldown between codes, so don't request codes in a fast loop.
@@ -136,7 +138,7 @@ Web linting is not configured: there is no ESLint config, so `next lint` would o
 - **Stale fallback scores.** When live scoring fails, the API falls back to stored scores, which can be out of date.
 - **No onboarding.** New users go straight to the app; there is no `/onboarding` page.
 - **OTP limits.** At most 5 codes per phone per hour, one per minute, and 10 per network per hour. `npm run demo:reset` clears the per-phone limits; the per-network limit lives in the API process and resets when `npm run dev` restarts.
-- **Slow public servers.** Route suggestions call the public Valhalla server one request per second; under load (many people planning routes at once) a request can take 30–45 s.
+- **Slow public servers.** Route suggestions call the public Valhalla server one request per second. Each API process plans 2 routes at a time and queues the rest (the page shows the position), so with many people planning at once a request can wait 20–30 s; the page offers Retry after 20 s and gives up at 30 s. The queue is per process, so with several API instances each has its own.
 - **Build needs internet.** The web build downloads its Google Fonts at build time (`next/font/google`); an offline build fails.
 - **Billing dialog on phones.** Without billing, Google shows a "can't load Google Maps correctly" dialog; on a phone the app's top bar covers the top of its OK button (tap its lower edge).
 - **Offline.** The service worker only caches the offline page and static assets. The map, scores and SOS need a network connection; the offline page offers "Call 112" instead.

@@ -90,8 +90,8 @@ Mobile final: **13/13 PASS** (one with a documented workaround). 5xx: 0.
 | During this walkthrough | 0 × 5xx on desktop and mobile (every response ≥ 400 was logged with its `X-Correlation-ID`). |
 | Reproduced once | In a targeted run (force a Next.js recompile of `/routes`, then click "Find safe routes"): **`POST /api/v1/routes/suggest` → 500 `SERVER_ERROR`, correlation id `7d5f9de5-0a0b-422f-85bf-0ba0c93458b4`**, from the **API, not the Next.js server**. Round 1 of 3 failed; the next 2 rounds and 6 more rounds with a cleared route cache passed (1 in 9). |
 | Ruled out | Next.js server (the 500 came from :5000). PostgreSQL: no error in the `safepune-db` log at either time, so no statement timeout, lock or constraint error. Redis: `get`/`set` swallow errors and fall back to a cache miss. Routing upstream: Valhalla failures map to 422/502/503, never 500 (checked in `lib/routing.ts`). Identical concurrent requests: 2 identical cold requests both returned 200. Pool saturation: 12 concurrent cold route requests and 60 concurrent cold scores (during a production build) all returned 200. |
-| Cause | An unexpected JavaScript exception inside the route-suggest pipeline (an error without an HTTP status, which the error handler turns into a generic 500). It only happened on an **uncached** route request while the machine was under heavy load (dev recompile and build), and a retry succeeds. The API log line for that correlation id had already scrolled out of the dev terminal (every request logs its full headers), and the QA script truncated the response body before the stack frames the API includes in development. **The exact throwing line is not identified.** |
-| What changed | The QA scripts now save every 5xx body in full, stack frames included, as `5xx-<correlation id>.json`. The demo script covers it: "Could not plan routes" means click **Find safe routes** again. |
+| Cause (found 2026-12-23, follow-up) | **The DB connection pool, not route code.** The pool (max 20, `connectionTimeoutMillis` 3000) rejects a query with `timeout exceeded when trying to connect` when it waits > 3 s for a free connection, and with `Connection terminated due to connection timeout` when opening a new connection takes > 3 s. One cold route plan scored 8 points at once × 5 queries each. Several plans at once on a busy machine queued hundreds of queries, and idle connections had been closed after 10 s, so a burst after a quiet spell had to open up to 20 at once. One rejected sample aborted the whole `mapLimited → Promise.all`, and the error handler turned the untyped pg error into a generic 500. Reproduced with `scripts/routes-load-test.js` (10 uncached requests at once, 8 busy-loop threads, DB container limited to 0.25 CPU as a stand-in for a starved Docker VM): 3 × 500, all with stack `pg-pool/index.js:45 ← db.query ← …repo ← scoresService.scorePoint ← routes.service scoreSamples`. Postgres logged nothing at those times, because both timeouts happen in the client. |
+| Fix | Per-process planning queue (2 at a time); scoring 4 points at a time per plan; transient DB errors retried twice; a failed sample skipped (`samples_skipped`); 12 s scoring budget (`partial: true`); unreadable provider answers dropped or a typed 502; nearby lookups fail soft. Pool keeps 4 idle connections (`min: 4`). Any endpoint's transient DB error is now `503 DATABASE_BUSY`, not 500. Every 5xx goes to `apps/api/logs/error.log` with correlation id, frames and cause. See "Follow-up" below for the numbers. |
 | Older, unrelated | `duplicate key … refresh_tokens_hash_unique` in the DB log at 13:25 IST, before today's auth work (tokens now carry a random `jti`); not seen since. |
 
 ## D. Fixes made (smallest change each)
@@ -104,14 +104,50 @@ Mobile final: **13/13 PASS** (one with a documented workaround). 5xx: 0.
 
 `npm run check`, the web production build into `.next-build` and `npm run preflight` were run after the fixes (results in the commit message and the final report).
 
+## Follow-up: route planning under load (same day)
+
+`node scripts/routes-load-test.js --n 10` sends 10 different uncached walking requests (random trips inside Pune) at once, while one busy-loop thread per core (8) runs. Raw output is in the session scratchpad (`…\scratchpad\load-before-*.log`, `…\scratchpad\final\after-*.log`).
+
+| Condition | Before the fix | After the fix |
+|---|---|---|
+| Busy CPU (8 busy-loop threads) | 0 × 5xx in 10 | 0 × 5xx in 10 (2 runs: 0/20) |
+| Busy CPU + `npm run check` running | 0 × 5xx in 10 | not rerun alone; with the DB limit added as well: 0 × 5xx in 10 |
+| Busy CPU + DB container limited to 0.25 CPU (the repro) | **3 × 500 SERVER_ERROR in 10** (pool timeouts) | **0 × 5xx in 10** (3 runs, one also with `npm run check`: 0/30; 2 answers `partial`) |
+| Same, 12–13 requests at once (beyond the test) | — | no 500. Typed `503 SCORING_UNAVAILABLE` for 1–6 of 12; in one run Postgres itself crashed a backend (exit code 2) and recovered automatically. |
+| No CPU load, 13–18 requests at once (UI check) | — | 0 × 5xx (18/18, 17/17, 13/13 × 200) |
+
+The extreme rows are a stress test of a quarter-core database, not a demo condition. They are how the remaining risk shows up: a typed 503 with a Retry button, logged with its cause in `apps/api/logs/error.log`. The database's tables were checked afterwards and are unchanged. The CPU limit was set back to all 8 Docker CPUs. `docker update` can't remove a limit, so `docker compose up -d --force-recreate db` removes it fully.
+
+Failing-path tests (`src/lib/__tests__/failsoft.test.ts`, `src/services/__tests__/routes.failsoft.test.ts`, `src/middleware/__tests__/error-handler.test.ts`) simulate:
+- a failing sample;
+- the pool timeout (retried);
+- nothing scorable (503);
+- the scoring timeout (`partial`);
+- a failed variant;
+- unreadable provider candidates;
+- an unexpected provider exception (502);
+- provider down (503);
+- nearby lookups failing or hanging (`null`);
+- a queued client disconnecting (499, the plan never runs);
+- queue order and full queue;
+- the error log (frames only, cause, rotation);
+- `DATABASE_BUSY` mapping.
+
+Planning UI with a full queue (Playwright, desktop):
+- "Planning routes…" with "Waiting for the route planner: 11 requests ahead of you" counting down;
+- at 20 s "This is taking longer than usual" and **Retry**;
+- Retry aborts the pending request (`net::ERR_ABORTED`) and sends a new one; cards appear.
+
+Found and fixed during this check: Retry first used `refetch({ cancelRefetch: true })`, which in React Query 5 only cancels a running fetch when the query already has data, so on a first search it did nothing. It now calls `cancelQueries` first. Screenshots `…\scratchpad\final\planning-queued.png`, `planning-slow-retry.png`. Headless Chromium's software GPU stalls screenshots of the WebGL map while the blurred panels animate; the page itself stays responsive, with JavaScript evaluation under 0.4 s throughout.
+
 ## Known issues (avoid or work around during the demo)
 
 | # | Exact behaviour | Workaround |
 |---|---|---|
-| K1 | Rarely (1 in 9 targeted attempts, only under heavy load on an uncached route) `POST /routes/suggest` returns 500 and the routes page shows "Could not plan routes". | Click **Find safe routes** again. Warm the Kothrud → Shivajinagar route before the demo. Don't run builds during the demo. |
+| K1 | Fixed (see the follow-up). Under extreme load (DB starved) a route answer can be `partial` (yellow note) or a typed 503 ("Safety scores unavailable"), never a generic 500. | Click **Retry**; use a warmed pair (`npm run preflight -- --warm`). Don't run builds during the demo. |
 | K2 | On touch devices the first SOS hold right after the SOS page opens is sometimes ignored (ring does not fill); seen in 2 of 3 emulated runs, not seen with a mouse. | Release and hold again until the red ring fills. Present SOS on the laptop. |
 | K3 | Google's "This page can't load Google Maps correctly" dialog (no billing). On a phone the app's top bar covers the upper half of its OK button. | Click OK (on a phone tap its lower edge). The map and all features keep working. |
-| K4 | Route suggestions take 30–45 s when many are requested at once (public Valhalla, 1 request/s). | Plan one route at a time; use the pre-warmed pair. |
+| K4 | Many route requests at once now queue (2 planned at a time). The page shows "Waiting for the route planner: N requests ahead of you", and after 20 s a Retry. The client gives up at 30 s. | Plan one route at a time; use the warmed pairs (cached, no queue). |
 | K5 | After logging out, one aborted background request to `/login?…&expired=1` appears in the network panel. | None needed; the user sees the normal login page. |
 | K6 | OTP limits: 5 codes per phone per hour, 60 s cooldown, 10 per network per hour (in-memory). | `npm run demo:reset` clears per-phone limits; restart `npm run dev` to clear the per-network one. |
 

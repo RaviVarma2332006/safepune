@@ -18,17 +18,18 @@
 
 import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 
 import LocationAutocomplete, { type ResolvedPlace } from '@/components/forms/LocationAutocomplete';
 import { useMapContext, useOptionalMapContext } from '@/components/map/MapCanvas';
 import { useHideMapControls } from '@/hooks/useHideMapControls';
-import { getApiErrorMessage } from '@/lib/api-client';
-import { ROUTE_MODES, getRouteModes, isRouteMode, suggestRoutes } from '@/lib/routes-api';
+import { generateCorrelationId, getApiErrorMessage } from '@/lib/api-client';
+import { ROUTE_MODES, getRouteModes, getRouteQueueStatus, isRouteMode, suggestRoutes } from '@/lib/routes-api';
 import { useUserPosition } from '@/stores/map-store';
 import type {
   RouteOption,
+  RouteQueueStatus,
   RouteSuggestRequest,
   RouteSuggestResponse,
   RouteTag,
@@ -66,6 +67,16 @@ const TAG_STYLE: Record<RouteTag, { label: string; cls: string }> = {
 
 type ErrorKind = 'input' | 'down' | 'other';
 
+/** After this long "Planning routes…" offers a Retry. */
+const PLANNING_SLOW_MS = 20_000;
+
+function planningText(q: RouteQueueStatus | null): string {
+  if (q?.state === 'waiting' && q.position) {
+    return q.position === 1 ? 'Waiting for the route planner: you are next.' : `Waiting for the route planner: ${q.position - 1} request${q.position === 2 ? '' : 's'} ahead of you.`;
+  }
+  return 'Finding routes and scoring each stretch…';
+}
+
 /** Turns an API error into the page's error states (outside Pune / provider down / other). */
 function classifyError(error: unknown): { kind: ErrorKind; title: string; message: string } {
   const message = getApiErrorMessage(error);
@@ -76,6 +87,11 @@ function classifyError(error: unknown): { kind: ErrorKind; title: string; messag
     if (code === 'PLACE_NOT_FOUND')  return { kind: 'input', title: 'Place not found', message };
     if (code === 'SAME_PLACE' || code === 'VALIDATION_ERROR') return { kind: 'input', title: 'Check the places', message };
     if (code === 'NO_ROUTE')         return { kind: 'input', title: 'No route', message };
+    if (error.code === 'ECONNABORTED') {
+      return { kind: 'down', title: 'Planning took too long', message: 'The route planner did not answer in 30 seconds. Retry, or try again in a minute.' };
+    }
+    if (code === 'ROUTES_BUSY')         return { kind: 'down', title: 'Route planner is busy', message };
+    if (code === 'SCORING_UNAVAILABLE') return { kind: 'down', title: 'Safety scores unavailable', message };
     if (code === 'ROUTING_UNAVAILABLE' || code === 'GEOCODER_UNAVAILABLE' || status === 503 || !error.response) {
       return { kind: 'down', title: 'Routing service is down', message };
     }
@@ -365,13 +381,42 @@ function RoutesPageContent() {
   }, []);
 
   // ── Route query (runs when `request` is set) ───────────────────────────────
+  // Each attempt gets a fresh ticket so GET /routes/queue/:ticket can report its position.
+  const ticketRef = useRef<string | null>(null);
+  const queryClient = useQueryClient();
   const { data, isFetching, isError, error, refetch } = useQuery({
     queryKey: ['routes', request],
-    queryFn:  ({ signal }) => suggestRoutes(request as RouteSuggestRequest, signal),
+    queryFn:  ({ signal }) => {
+      const ticket = generateCorrelationId();
+      ticketRef.current = ticket;
+      return suggestRoutes({ ...(request as RouteSuggestRequest), ticket }, signal);
+    },
     enabled:  request !== null,
     retry:    false,            // the provider is rate-limited: no automatic retries
     staleTime: 5 * 60_000,
   });
+
+  // While planning: poll the queue position and show a timeout notice after 20 s.
+  const [queueInfo, setQueueInfo] = useState<RouteQueueStatus | null>(null);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!isFetching) { setQueueInfo(null); setSlow(false); return; }
+    const ac = new AbortController();
+    const poll = () => {
+      const t = ticketRef.current;
+      if (t) getRouteQueueStatus(t, ac.signal).then(setQueueInfo, () => undefined);
+    };
+    const first = setTimeout(poll, 600);
+    const every = setInterval(poll, 1500);
+    const slowTimer = setTimeout(() => setSlow(true), PLANNING_SLOW_MS);
+    return () => { ac.abort(); clearTimeout(first); clearInterval(every); clearTimeout(slowTimer); };
+  }, [isFetching]);
+
+  // Cancels the pending request (the server drops it if it is still queued) and starts again.
+  // Explicit cancel: refetch({ cancelRefetch }) only cancels when the query already has data.
+  const retryPlanning = () => {
+    void queryClient.cancelQueries({ queryKey: ['routes', request] }).then(() => refetch());
+  };
 
   const routes = data?.routes ?? [];
 
@@ -608,7 +653,7 @@ function RoutesPageContent() {
                       strokeWidth="3" strokeDasharray="31.4"
                       strokeDashoffset="10" strokeLinecap="round"/>
                   </svg>
-                  Finding safe routes…
+                  Planning routes…
                 </>
               ) : (
                 <>
@@ -634,9 +679,23 @@ function RoutesPageContent() {
 
         {isFetching && (
           <div className="flex flex-col gap-3" aria-live="polite" aria-busy="true">
-            <p className="text-xs text-gray-300 bg-[#0E1117]/90 rounded-xl px-3 py-2 border border-white/[0.07]">
-              Finding routes and scoring each stretch…
-            </p>
+            <div className="text-xs text-gray-300 bg-[#0E1117]/90 rounded-xl px-3 py-2 border border-white/[0.07]">
+              <p className="font-semibold text-gray-200">Planning routes…</p>
+              <p className="mt-0.5">{planningText(queueInfo)}</p>
+              {slow && (
+                <div className="mt-2 flex items-center gap-3" role="status">
+                  <p className="text-amber-300">This is taking longer than usual (the routing service may be busy).</p>
+                  <button
+                    onClick={retryPlanning}
+                    className="flex-shrink-0 h-8 px-3 rounded-lg text-xs font-medium border border-white/15
+                      text-gray-200 hover:border-white/30
+                      focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+            </div>
             {[0, 1].map((i) => (
               <div key={i} className="h-28 rounded-2xl bg-[#0E1117]/90 border border-white/[0.07] animate-pulse" />
             ))}
@@ -693,6 +752,11 @@ function RoutesPageContent() {
               </p>
               <p className="text-[10px] text-gray-600">tap a card or line</p>
             </div>
+            {data?.partial && (
+              <p className="text-[11px] text-amber-300/90 bg-[#0E1117]/90 rounded-xl px-3 py-1.5 border border-amber-500/20">
+                Some stretches could not be checked just now, so these scores use fewer points than usual.
+              </p>
+            )}
 
             {routes.map((route, i) => (
               <RouteCard

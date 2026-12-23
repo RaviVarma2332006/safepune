@@ -16,3 +16,6 @@ coverage/
 
 # OTP drop folder used by scripts/sos-smoke.js
 .sos-smoke-otp/
+
+# 5xx error log written by the API (apps/api/src/lib/error-log.ts)
+apps/api/logs/

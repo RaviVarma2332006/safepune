@@ -7,7 +7,7 @@ import type { NextFunction, Request, Response } from 'express';
 jest.mock('@/lib/logger', () => ({ logger: { error: jest.fn() } }));
 
 import { ApiError } from '@/lib/errors';
-import { createErrorHandler } from '@/middleware/error-handler';
+import { createErrorHandler, routeForLog } from '@/middleware/error-handler';
 
 interface Sent { status: number; body: { success: boolean; error: Record<string, unknown> } }
 
@@ -62,5 +62,45 @@ describe('createErrorHandler', () => {
     const { status, body } = run('development', axiosLike);
     expect(status).toBe(500);
     expect(body.error.code).toBe('SERVER_ERROR');
+  });
+
+  test('a pool timeout is a typed 503 DATABASE_BUSY, not a generic 500', () => {
+    for (const msg of ['timeout exceeded when trying to connect', 'Connection terminated due to connection timeout']) {
+      const { status, body } = run('development', new Error(msg));
+      expect(status).toBe(503);
+      expect(body.error.code).toBe('DATABASE_BUSY');
+      expect(body.error.message).toBe('SafePune is very busy right now. Please try again in a moment.');
+    }
+    expect(run('development', new TypeError('bug')).status).toBe(500);
+  });
+
+  test('routeForLog keeps route words and masks ids, tickets and query strings', () => {
+    expect(routeForLog('/api/v1/routes/suggest?origin=Koregaon%20Park')).toBe('/api/v1/routes/suggest');
+    expect(routeForLog('/api/v1/routes/queue/7d5f9de5-0a0b-422f-85bf-0ba0c93458b4')).toBe('/api/v1/routes/queue/:param');
+    expect(routeForLog('/api/v1/users/+919812345678')).toBe('/api/v1/users/:param');
+  });
+
+  test('every 5xx goes to the error log with correlation id and route pattern; 4xx do not', () => {
+    const sink = { file: 'mem', write: jest.fn() };
+    const res = { status() { return this; }, json() { return this; } } as unknown as Response;
+    const req = {
+      correlationId: 'cid-5', method: 'POST', path: '/suggest', originalUrl: '/api/v1/routes/suggest?o=secret',
+      baseUrl: '', route: { path: '/suggest' },
+    } as unknown as Request;
+    const handler = createErrorHandler('development', sink);
+    const next = (() => undefined) as NextFunction;
+
+    handler(pgError() as Parameters<typeof handler>[0], req, res, next);
+    expect(sink.write).toHaveBeenCalledTimes(1);
+    expect(sink.write.mock.calls[0][0]).toMatchObject({
+      correlationId: 'cid-5', method: 'POST', route: '/api/v1/routes/suggest', status: 500, code: 'SERVER_ERROR',
+    });
+
+    handler(new ApiError(503, 'ROUTES_BUSY', 'busy') as Parameters<typeof handler>[0], req, res, next);
+    expect(sink.write).toHaveBeenCalledTimes(2);
+
+    handler(new ApiError(422, 'NO_ROUTE', 'no route') as Parameters<typeof handler>[0], req, res, next);
+    handler(new ApiError(499, 'CLIENT_CLOSED_REQUEST', 'gone') as Parameters<typeof handler>[0], req, res, next);
+    expect(sink.write).toHaveBeenCalledTimes(2);
   });
 });

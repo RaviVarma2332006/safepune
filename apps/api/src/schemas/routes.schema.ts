@@ -18,6 +18,12 @@ export const SuggestRoutesSchema = z.object({
   destination: place('destination'),
   mode:        z.enum(ROUTE_MODES, { errorMap: () => ({ message: `mode must be one of ${ROUTE_MODES.join(', ')}` }) }).default('walking'),
   hour:        z.number().int().min(0).max(23).optional(),
+  /** Client-chosen id for GET /routes/queue/:ticket while this request waits. */
+  ticket:      z.string().uuid('ticket must be a UUID').optional(),
 }).strict();
 
 export type SuggestRoutesBody = z.infer<typeof SuggestRoutesSchema>;
+
+export const QueueTicketParamsSchema = z.object({
+  ticket: z.string().uuid('ticket must be a UUID'),
+}).strict();

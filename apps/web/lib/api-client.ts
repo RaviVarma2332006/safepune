@@ -107,7 +107,7 @@ interface RetryableAxiosRequestConfig extends InternalAxiosRequestConfig {
  * to a manual v4-ish UUID built from Math.random() for environments where
  * the Web Crypto API is not exposed (some server-side Next.js pre-renders).
  */
-function generateCorrelationId(): string {
+export function generateCorrelationId(): string {
   if (
     typeof crypto !== 'undefined' &&
     typeof crypto.randomUUID === 'function'

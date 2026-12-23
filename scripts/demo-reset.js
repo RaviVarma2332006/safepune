@@ -25,13 +25,9 @@
 
 'use strict';
 
-const fs = require('fs');
-const net = require('net');
-const path = require('path');
 const { Client } = require('pg');
 
-const ROOT = path.resolve(__dirname, '..');
-const ENV_FILE = path.join(ROOT, 'apps', 'api', '.env');
+const { readEnv, redisCommand, refuseInProduction } = require('./lib/demo-common');
 
 const DEMO_PHONES = Array.from({ length: 8 }, (_, i) => `+9199000000${String(i + 1).padStart(2, '0')}`);
 const ANANYA = {
@@ -46,46 +42,6 @@ const ANANYA = {
   ],
 };
 const TEST_MARKER = '[TEST]';
-
-function readEnv() {
-  const env = {};
-  if (fs.existsSync(ENV_FILE)) {
-    for (const line of fs.readFileSync(ENV_FILE, 'utf8').split(/\r?\n/)) {
-      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-      if (m) env[m[1]] = m[2].replace(/^["']|["']$/g, '');
-    }
-  }
-  return { ...env, ...process.env };
-}
-
-// ── Minimal Redis client (RESP over TCP, no dependency) ──────────────────────
-
-function redisCommand(url, args) {
-  return new Promise((resolve, reject) => {
-    const u = new URL(url || 'redis://localhost:6379');
-    const sock = net.createConnection({ host: u.hostname, port: Number(u.port || 6379) });
-    const timer = setTimeout(() => { sock.destroy(); reject(new Error('Redis timeout')); }, 5000);
-    const encode = (parts) => `*${parts.length}\r\n${parts.map((p) => `$${Buffer.byteLength(String(p))}\r\n${p}\r\n`).join('')}`;
-    let buf = '';
-    let pending = u.password ? 2 : 1;
-    sock.on('connect', () => {
-      if (u.password) sock.write(encode(['AUTH', decodeURIComponent(u.password)]));
-      sock.write(encode(args));
-    });
-    sock.on('data', (d) => {
-      buf += d.toString();
-      // Every reply used here is a single line: +OK, :<int>, -ERR.
-      const lines = buf.split('\r\n').filter(Boolean);
-      if (lines.length < pending) return;
-      clearTimeout(timer);
-      sock.end();
-      const last = lines[pending - 1];
-      if (last.startsWith('-')) reject(new Error(last.slice(1)));
-      else resolve(last.startsWith(':') ? Number(last.slice(1)) : last.slice(1));
-    });
-    sock.on('error', (e) => { clearTimeout(timer); reject(e); });
-  });
-}
 
 // ── Steps ────────────────────────────────────────────────────────────────────
 
@@ -171,8 +127,7 @@ async function restoreAnanya(db) {
 
 async function main() {
   const env = readEnv();
-  if (env.NODE_ENV === 'production') {
-    console.error('demo-reset: refusing to run with NODE_ENV=production.');
+  if (refuseInProduction(env, 'demo-reset')) {
     process.exitCode = 1;
     return;
   }

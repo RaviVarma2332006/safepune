@@ -3,10 +3,13 @@
  * SafePune — pre-demo checker
  * ===========================
  *   npm run preflight
+ *   npm run preflight -- --warm     first warms the demo caches (scripts/demo-warm.js:
+ *                                   routes, score, heatmap chips, TTL 6 h), then checks
  *
  * Prints PASS/FAIL per check against the RUNNING stack (Docker + `npm run dev`)
  * and exits 1 if anything fails, with a one-line fix hint per failure.
- * Read-only: it changes nothing (POST /routes/suggest is a read).
+ * Read-only without --warm: it changes nothing (POST /routes/suggest is a read).
+ * With --warm it only fills caches.
  *
  * Config: apps/api/.env (DATABASE_URL, REDIS_URL, PORT); environment
  * variables win. API_URL (default http://localhost:<PORT|5000>) and WEB_URL
@@ -39,6 +42,7 @@ const env = readEnv();
 const API = (env.API_URL || `http://localhost:${env.PORT || 5000}`).replace(/\/$/, '');
 const WEB = (env.WEB_URL || 'http://localhost:3000').replace(/\/$/, '');
 const DEMO_PHONES = ['+919900000006', '+919900000007', '+919900000008'];
+const WARM = process.argv.includes('--warm');
 
 const results = [];
 function report(ok, name, detail, hint) {
@@ -181,6 +185,16 @@ async function main() {
     if (n < 2) throw new Error(`${n} route(s)`);
     return `${n} routes, best avg ${b.data.routes[0].avg_score} (${b.data.timing_ms?.total ?? '?'} ms)`;
   });
+
+  if (WARM) {
+    console.log('\nWarm-up (--warm):');
+    const { warm } = require('./demo-warm');
+    await check('Demo caches warmed (3 route pairs, score, 5 heatmap chips; TTL 6 h)', 'see the FAIL lines above; usually the public Valhalla server is slow: run `npm run demo:warm` again', async () => {
+      const { failed: n } = await warm({ api: API, log: (line) => console.log(`      ${line}`) });
+      if (n) throw new Error(`${n} warm-up step(s) failed`);
+      return 'done';
+    });
+  }
 
   const failed = results.filter((ok) => !ok).length;
   console.log(`\n${results.length - failed}/${results.length} checks passed${failed ? ` — ${failed} FAILED` : ''}`);

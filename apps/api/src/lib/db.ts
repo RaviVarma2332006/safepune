@@ -68,6 +68,12 @@ const POOL_CONFIG = {
   // For a 2-core RDS t3.medium, max 20 is appropriate.
   max: isTest ? 5 : env.DATABASE_POOL_MAX,
 
+  // Keep a few connections open when idle. Opening a connection is the slow
+  // part when the machine is busy: a burst after a quiet spell (idle clients
+  // closed after DATABASE_IDLE_TIMEOUT_MS) used to need up to `max` new
+  // connections at once, and any that took > connectionTimeoutMillis failed.
+  min: isTest ? 0 : Math.min(4, env.DATABASE_POOL_MAX),
+
   // How long a client can sit idle before being closed and removed from pool.
   // Prevents stale connections on databases that close idle connections.
   idleTimeoutMillis: env.DATABASE_IDLE_TIMEOUT_MS,
