@@ -1,6 +1,6 @@
 # SafePune — rules for working in this repo
 
-Monorepo: npm workspaces + turbo. `apps/api` (Express + TypeScript, PostgreSQL/PostGIS, Redis), `apps/web` (Next.js 14 App Router), `algorithm/` (safety score), `database/` (SQL migrations + seeds).
+Monorepo: npm workspaces + turbo. `apps/api` (Express + TypeScript, PostgreSQL/PostGIS, Redis), `apps/web` (Next.js 14 App Router), `database/` (SQL migrations + seeds). The safety-score algorithm is `apps/api/src/lib/safetyScore.ts` (tests: `apps/api/src/lib/__tests__/safetyScore.test.js`, run with `npm test` in `apps/api`).
 
 ## Environment
 - Windows (Git Bash / PowerShell). Always quote paths containing `(auth)` or `[id]`, e.g. `"apps/web/app/(auth)/location/[id]/page.tsx"`.

@@ -22,28 +22,48 @@ import { apiGet, getApiErrorMessage } from '@/lib/api-client';
 // SECTION 1 — TYPES
 // ─────────────────────────────────────────────────────────────────────────────
 
+// Wire shapes after the client's snake→camel interceptor (docs/api-contract.md).
 interface Factor {
-  normalisedValue: number;
+  name:            string;
+  label:           string;
+  normalisedValue: number;   // 0–1
   weight:          number;
-  contribution:    number;
+  contribution:    number;   // points out of 100
 }
 
-interface LocationDetail {
-  locationId:    string;
-  name:          string;
-  wardName:      string | null;
-  lat:           number;
-  lng:           number;
-  score:         number;
-  rawScore:      number;
-  category:      string;
-  color:         string;
-  advice:        string;
-  timeWindow:    string;
-  isNight:       boolean;
+interface ScoreResponse {
+  point:          { lat: number; lng: number };
+  location:       { id: string; name: string; wardName: string | null; lat: number; lng: number; distanceM: number } | null;
+  score:          number;
+  level:          string;
+  label:          string;
+  color:          string;
+  advice:         string;
+  timeWindow:     string;
+  isNight:        boolean;
   timeMultiplier: number;
-  factors:       Record<string, Factor>;
-  validUntil:    string;
+  factors:        Factor[];
+  dataBasis:      { source: 'live' | 'stored_fallback'; includesSampleData: boolean };
+  validUntil:     string;
+}
+
+/** What the page renders: the score plus the place it belongs to. */
+interface LocationDetail extends Omit<ScoreResponse, 'location'> {
+  name:     string;
+  wardName: string | null;
+  lat:      number;
+  lng:      number;
+}
+
+function toDetail(r: ScoreResponse): LocationDetail {
+  const { location, ...rest } = r;
+  return {
+    ...rest,
+    name:     location?.name ?? `${r.point.lat}, ${r.point.lng}`,
+    wardName: location?.wardName ?? null,
+    lat:      location?.lat ?? r.point.lat,
+    lng:      location?.lng ?? r.point.lng,
+  };
 }
 
 interface Alternative {
@@ -51,8 +71,9 @@ interface Alternative {
   name:        string;
   wardName:    string | null;
   score:       number;
-  category:    string;
+  level:       string;
   color:       string;
+  distanceM:   number;
   distanceKm:  number;
 }
 
@@ -274,10 +295,10 @@ export default function LocationDetailPage() {
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['location-detail', locationId, selectedHour],
     queryFn:  () =>
-      apiGet<LocationDetail>('/scores', {
+      apiGet<ScoreResponse>('/scores', {
         location_id: locationId,
         hour:        selectedHour,
-      }),
+      }).then(toDetail),
     staleTime:   5 * 60_000,
     enabled:     !!locationId,
     retry:       1,
@@ -285,21 +306,21 @@ export default function LocationDetailPage() {
 
   // ── Fetch safer alternatives ──────────────────────────────────────────────
   const { data: altsData } = useQuery({
-    queryKey: ['alternatives', locationId],
+    queryKey: ['alternatives', locationId, selectedHour],
     queryFn:  () =>
       apiGet<{ alternatives: Alternative[] }>('/maps/alternatives', {
-        lat:       data?.lat,
-        lng:       data?.lng,
+        locationId,
+        hour:      selectedHour,
         radiusKm:  2,
         minScore:  61,
       }),
-    enabled:   !!data?.lat,
+    enabled:   !!data,
     staleTime: 5 * 60_000,
   });
 
   const detail  = data;
   const color   = detail ? scoreToColor(detail.score) : '#6B7280';
-  const factors = detail?.factors ?? {};
+  const factors = detail?.factors ?? [];
 
   // ─────────────────────────────────────────────────────────────────────────
   // RENDER
@@ -465,7 +486,7 @@ export default function LocationDetailPage() {
           </div>
 
           {/* Factor breakdown */}
-          {Object.keys(factors).length > 0 && (
+          {factors.length > 0 && (
             <div className="p-4 border-b border-white/[0.06]">
               <p className="text-[10px] font-medium text-gray-600 uppercase tracking-widest mb-4">
                 Factor breakdown
@@ -481,12 +502,12 @@ export default function LocationDetailPage() {
                   </div>
                 </div>
 
-                {Object.entries(factors)
-                  .sort((a, b) => b[1].contribution - a[1].contribution)
-                  .map(([key, factor]) => (
+                {[...factors]
+                  .sort((a, b) => b.contribution - a.contribution)
+                  .map((factor) => (
                     <FactorBar
-                      key={key}
-                      label={key}
+                      key={factor.name}
+                      label={factor.label}
                       value={Math.round(factor.normalisedValue * 100)}
                       weight={factor.weight}
                       color={color}
@@ -554,7 +575,7 @@ export default function LocationDetailPage() {
                         {scoreToCategory(alt.score)}
                       </p>
                       <p className="text-[10px] text-gray-600">
-                        {alt.distanceKm} km away
+                        {alt.distanceM < 1000 ? `${alt.distanceM} m` : `${alt.distanceKm} km`} away
                       </p>
                     </div>
 

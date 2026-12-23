@@ -93,6 +93,7 @@
     ],
     "testMatch": [
       "**/__tests__/**/*.test.ts",
+      "**/__tests__/**/*.test.js",
       "**/*.spec.ts"
     ],
     "moduleNameMapper": {
@@ -113,10 +114,7 @@
         "lines": 75,
         "statements": 75
       }
-    },
-    "setupFilesAfterFramework": [],
-    "globalSetup": "<rootDir>/src/__tests__/setup/globalSetup.ts",
-    "globalTeardown": "<rootDir>/src/__tests__/setup/globalTeardown.ts"
+    }
   },
   "eslintConfig": {
     "parser": "@typescript-eslint/parser",

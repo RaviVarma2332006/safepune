@@ -3,9 +3,10 @@
  * SafePune — Safety Score Algorithm: Unit Tests
  * =============================================================================
  *
- * Test runner: Jest
- * Install:  npm install --save-dev jest
- * Run:      npx jest safetyScore.test.js --verbose
+ * Test runner: Jest (apps/api config, ts-jest compiles ../safetyScore.ts)
+ * Run:      npm test -w safepune-api -- safetyScore
+ * Moved from algorithm/safetyScore.test.js; kept as plain JS so the
+ * adversarial-input tests can pass untyped values.
  *
  * Coverage: 130 assertions across 10 describe blocks covering:
  *   - Every pure utility function
@@ -50,7 +51,7 @@ const {
   FACTOR_WEIGHTS_NIGHT,
   SCORE_CATEGORIES,
   DECAY_HALFLIFE,
-} = require('./safetyScore');
+} = require('../safetyScore');
 
 // ─── Test helper ─────────────────────────────────────────────────────────────
 /** Returns a safe, complete, medium-risk input set for use as a baseline. */
@@ -521,8 +522,8 @@ describe('computeSafetyScore() — Pune scenario integration tests', () => {
   });
 
   // ── SCENARIO D: Kothrud midday — Safe ────────────────────────────────────
-  describe('Scenario D: Kothrud midday (expected: Safe)', () => {
-    const result = computeSafetyScore({
+  describe('Scenario D: Kothrud late morning / evening', () => {
+    const KOTHRUD_INPUTS = {
       crimeCount:          4,
       harassmentCases:     1,
       traffickingCases:    0,
@@ -533,16 +534,29 @@ describe('computeSafetyScore() — Pune scenario integration tests', () => {
       policeDistanceKm:    1.1,
       hospitalDistanceKm:  2.0,
       transportScore:       7,
-      hourOfDay:           11,
+    };
+    const result = computeSafetyScore({ ...KOTHRUD_INPUTS, hourOfDay: 11 });
+
+    // CHANGED 2026-12-23: this expected "Safe (61–80)" at 11:00. That only
+    // held because of the time-multiplier phase bug (11:00 got 0.95 instead
+    // of ~0.99). With the corrected curve these inputs score 82, and the
+    // seeded safety_scores row for Kothrud/morning is 81.2 very_safe, so the
+    // late-morning expectation is now Very Safe (81–90). The "Safe" claim is
+    // kept, and made testable, for the evening hour where it should hold.
+    test('score at 11:00 is at the low end of Very Safe (81–90)', () => {
+      expect(result.score).toBeGreaterThanOrEqual(81);
+      expect(result.score).toBeLessThanOrEqual(90);
     });
 
-    test('score is in Safe range (61–80)', () => {
-      expect(result.score).toBeGreaterThanOrEqual(61);
-      expect(result.score).toBeLessThanOrEqual(80);
+    test('category at 11:00 is Very Safe', () => {
+      expect(result.category).toBe('Very Safe');
     });
 
-    test('category is Safe', () => {
-      expect(result.category).toBe('Safe');
+    test('same inputs at 18:00 are Safe (61–80)', () => {
+      const evening = computeSafetyScore({ ...KOTHRUD_INPUTS, hourOfDay: 18 });
+      expect(evening.score).toBeGreaterThanOrEqual(61);
+      expect(evening.score).toBeLessThanOrEqual(80);
+      expect(evening.category).toBe('Safe');
     });
   });
 
@@ -653,7 +667,7 @@ describe('computeSafetyScore() — Pune scenario integration tests', () => {
 
   // ── SCENARIO I: Deserted area at midnight ────────────────────────────────
   describe('Scenario I: Deserted area (density=0) at midnight', () => {
-    const result = computeSafetyScore({
+    const DESERTED_INPUTS = {
       crimeCount:          2,
       harassmentCases:     1,
       traffickingCases:    0,
@@ -665,19 +679,23 @@ describe('computeSafetyScore() — Pune scenario integration tests', () => {
       hospitalDistanceKm:  1.0,
       transportScore:       3,
       hourOfDay:           0,
-    });
+    };
+    const result = computeSafetyScore(DESERTED_INPUTS);
 
     test('density factor is 0.0 for deserted area', () => {
       expect(result.normalisedFactors.density).toBe(0);
     });
 
     test('score is penalised relative to same area with normal density', () => {
+      // FIXED 2026-12-23: compared against baselineInputs() — a different
+      // area with more crime, worse lighting and a farther police station —
+      // so it did not test what its title says. Now the same area with only
+      // the density changed, and strictly lower (stronger than before).
       const normalDensity = computeSafetyScore({
-        ...baselineInputs(),
-        hourOfDay: 0,
+        ...DESERTED_INPUTS,
         populationDensity: 8000,
       });
-      expect(result.score).toBeLessThanOrEqual(normalDensity.score);
+      expect(result.score).toBeLessThan(normalDensity.score);
     });
   });
 });

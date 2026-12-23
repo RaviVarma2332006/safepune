@@ -40,6 +40,20 @@ interface SelectedPin {
   category: string;
   color:    string;
   advice:   string;
+  /** TRUE when the score came from GET /scores (FALSE = local estimate). */
+  isLive?:  boolean;
+  /** Nearest seeded area from the score response → link to /location/:id (D8). */
+  area?:    { id: string; name: string; distanceM: number } | null;
+  factors?: { label: string; normalisedValue: number }[];
+}
+
+/** GET /scores response, camelCased by the api-client interceptor. */
+interface PointScoreResponse {
+  score:    number;
+  label:    string;
+  advice:   string;
+  location: { id: string; name: string; distanceM: number } | null;
+  factors:  { name: string; label: string; normalisedValue: number; contribution: number }[];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -166,26 +180,32 @@ function MapClickHandler({ onLocationSelected }: MapClickHandlerProps) {
           // Keep coordinate fallback
         }
 
-        // Try real API first, fall back to mock score
-        let finalScore = score;
+        // Real score from the API; local estimate only if the API is unreachable
+        // or the point is outside Pune (400 OUT_OF_BOUNDS).
+        let live: PointScoreResponse | null = null;
         try {
-          const data = await apiGet<{ score: number }>('/scores', {
+          live = await apiGet<PointScoreResponse>('/scores', {
             lat: lat.toFixed(6),
             lng: lng.toFixed(6),
           });
-          if (data?.score) finalScore = data.score;
         } catch {
-          // Backend not running — use mock score
+          // Keep the estimate
         }
+        const finalScore = typeof live?.score === 'number' ? live.score : score;
 
         onLocationSelected({
           lat,
           lng,
           name,
           score:    finalScore,
-          category: scoreToCategory(finalScore),
+          category: live?.label  ?? scoreToCategory(finalScore),
           color:    scoreToColor(finalScore),
-          advice:   scoreToAdvice(finalScore),
+          advice:   live?.advice ?? scoreToAdvice(finalScore),
+          isLive:   live !== null,
+          area:     live?.location ?? null,
+          factors:  live?.factors
+            ? [...live.factors].sort((a, b) => b.contribution - a.contribution).slice(0, 4)
+            : undefined,
         });
       },
     );
@@ -511,7 +531,7 @@ function BottomSheet({
                 </span>
                 <span className="text-[10px] font-mono text-gray-700 bg-white/[0.04]
                   px-2 py-0.5 rounded-md border border-white/[0.06]">
-                  Live score
+                  {pin.isLive ? 'Live score' : 'Estimate'}
                 </span>
               </div>
               <p className="text-xs text-gray-500 mt-2 leading-relaxed line-clamp-2">
@@ -543,12 +563,15 @@ function BottomSheet({
                 uppercase tracking-widest mb-3">
                 Safety factors
               </p>
-              {[
-                { label: 'Street lighting',  value: Math.min(100, pin.score + 8)  },
-                { label: 'Police proximity', value: Math.min(100, pin.score + 3)  },
-                { label: 'Crime history',    value: Math.max(0,   pin.score - 12) },
-                { label: 'Community safety', value: Math.min(100, pin.score + 5)  },
-              ].map(({ label, value }) => (
+              {(pin.factors
+                ? pin.factors.map((f) => ({ label: f.label, value: Math.round(f.normalisedValue * 100) }))
+                : [
+                    { label: 'Street lighting',  value: Math.min(100, pin.score + 8)  },
+                    { label: 'Police proximity', value: Math.min(100, pin.score + 3)  },
+                    { label: 'Crime history',    value: Math.max(0,   pin.score - 12) },
+                    { label: 'Community safety', value: Math.min(100, pin.score + 5)  },
+                  ]
+              ).map(({ label, value }) => (
                 <div key={label} className="flex items-center gap-2 mb-2.5">
                   <span className="text-xs text-gray-600 w-28 flex-shrink-0">
                     {label}
@@ -567,6 +590,23 @@ function BottomSheet({
                 </div>
               ))}
             </div>
+          )}
+
+          {/* Area detail link (D8) */}
+          {pin.area && (
+            <button
+              onClick={() => router.push(`/location/${pin.area!.id}`)}
+              className="mx-5 mt-3 h-9 rounded-xl text-xs font-medium
+                flex items-center justify-between px-3
+                bg-white/[0.04] border border-white/10 text-gray-300
+                hover:border-white/20 transition-all"
+              aria-label={`View details for ${pin.area.name}`}
+            >
+              <span>Area details: {pin.area.name}</span>
+              <span className="text-gray-600 font-mono">
+                {pin.area.distanceM < 1000 ? `${pin.area.distanceM} m` : `${(pin.area.distanceM / 1000).toFixed(1)} km`} →
+              </span>
+            </button>
           )}
 
           {/* Action buttons */}

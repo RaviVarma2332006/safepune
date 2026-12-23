@@ -42,6 +42,8 @@ import { redis } from '@/lib/redis';
 // rewritten and must not be imported from here until they compile.
 import authRoutes  from '@/routes/auth.routes';
 import usersRoutes from '@/routes/users.routes';
+import mapsRoutes   from '@/routes/maps.routes';
+import scoresRoutes from '@/routes/scores.routes';
 
 export function createApp(): Application {
   const app = express();
@@ -171,8 +173,8 @@ export function createApp(): Application {
   // ── 9. API Routes ───────────────────────────────────────────────────────
   app.use('/api/v1/auth',    authRoutes);
   app.use('/api/v1/users',   usersRoutes);
-  // app.use('/api/v1/maps',    mapsRoutes);
-  // app.use('/api/v1/scores',  scoresRoutes);
+  app.use('/api/v1/maps',    mapsRoutes);    // public reads (D4)
+  app.use('/api/v1/scores',  scoresRoutes);  // public reads (D4)
   // app.use('/api/v1/reports', reportsRoutes);
   // app.use('/api/v1/sos',     sosRoutes);
 
@@ -191,7 +193,8 @@ export function createApp(): Application {
   // ── 11. Global error handler ────────────────────────────────────────────
   // Must have 4 parameters — Express identifies it as an error handler by arity
   // `type` is set by body-parser, e.g. 'entity.parse.failed' for malformed JSON.
-  app.use((err: Error & { status?: number; code?: string; type?: string }, req: Request, res: Response, _next: NextFunction) => {
+  // `fields` is set by ApiError for VALIDATION_ERROR (lib/errors.ts).
+  app.use((err: Error & { status?: number; code?: string; type?: string; fields?: Record<string, string> }, req: Request, res: Response, _next: NextFunction) => {
     const correlationId = req.correlationId;
     const status        = err.status ?? 500;
     const isServerError = status >= 500;
@@ -213,6 +216,7 @@ export function createApp(): Application {
         message:        isServerError && env.NODE_ENV === 'production'
           ? 'An unexpected error occurred. Our team has been notified.'
           : err.message,
+        ...(err.fields && !isServerError ? { fields: err.fields } : {}),
         correlationId,
         ...(env.NODE_ENV !== 'production' && isServerError
           ? { stack: err.stack }

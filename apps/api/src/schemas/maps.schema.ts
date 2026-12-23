@@ -1,0 +1,96 @@
+/**
+ * SafePune — Zod schemas for /api/v1/scores and /api/v1/maps query strings
+ * =========================================================================
+ * Query-string values arrive as strings: numbers are coerced, and an empty
+ * string is treated as "not given". Field names are the wire (snake_case)
+ * names. Pune bounds are checked in the services (lib/geo.ts) so a far-away
+ * point gets 400 OUT_OF_BOUNDS rather than a generic validation error.
+ */
+
+import { z } from 'zod';
+
+/** '' / undefined → undefined, else z.coerce.number() with the given checks. */
+const num = (schema: z.ZodNumber) =>
+  z.preprocess((v) => (v === '' || v === undefined || v === null ? undefined : v), z.coerce.number().pipe(schema));
+
+const optionalNum = (schema: z.ZodNumber) => num(schema).optional();
+
+const lat  = z.number().finite().min(-90).max(90);
+const lng  = z.number().finite().min(-180).max(180);
+const hour = optionalNum(z.number().int().min(0).max(23));
+const uuid = z.preprocess((v) => (v === '' ? undefined : v), z.string().uuid().optional());
+
+/** Either lat+lng or location_id — exactly one form. */
+function pointOrLocation<T extends z.ZodRawShape>(extra: T) {
+  return z
+    .object({ lat: optionalNum(lat), lng: optionalNum(lng), location_id: uuid, ...extra })
+    .superRefine((q, ctx) => {
+      const hasPoint = q.lat !== undefined || q.lng !== undefined;
+      if (hasPoint && q.location_id !== undefined) {
+        ctx.addIssue({ code: 'custom', path: ['location_id'], message: 'Give either lat/lng or location_id, not both' });
+      } else if (!hasPoint && q.location_id === undefined) {
+        ctx.addIssue({ code: 'custom', path: ['lat'], message: 'lat and lng (or location_id) are required' });
+      } else if (hasPoint && (q.lat === undefined || q.lng === undefined)) {
+        ctx.addIssue({ code: 'custom', path: [q.lat === undefined ? 'lat' : 'lng'], message: 'lat and lng must be given together' });
+      }
+    });
+}
+
+export const ScoreQuerySchema = pointOrLocation({ hour });
+export type ScoreQuery = z.infer<typeof ScoreQuerySchema>;
+
+const boundsShape = {
+  north: num(lat),
+  south: num(lat),
+  east:  num(lng),
+  west:  num(lng),
+};
+
+function checkBoxOrder(q: { north: number; south: number; east: number; west: number }, ctx: z.RefinementCtx) {
+  if (q.north <= q.south) ctx.addIssue({ code: 'custom', path: ['north'], message: 'north must be greater than south' });
+  if (q.east  <= q.west)  ctx.addIssue({ code: 'custom', path: ['east'],  message: 'east must be greater than west' });
+}
+
+export const ViewportQuerySchema = z.object({ ...boundsShape, hour }).superRefine(checkBoxOrder);
+export type ViewportQuery = z.infer<typeof ViewportQuerySchema>;
+
+export const EMERGENCY_TYPES = ['all', 'police', 'hospital'] as const;
+
+export const EmergencyQuerySchema = z.object({
+  lat:      num(lat),
+  lng:      num(lng),
+  radius_m: num(z.number().int().min(100).max(10_000)).default(3000),
+  type:     z.preprocess((v) => (v === '' ? undefined : v), z.enum(EMERGENCY_TYPES).default('all')),
+  limit:    num(z.number().int().min(1).max(25)).default(10),
+});
+export type EmergencyQuery = z.infer<typeof EmergencyQuerySchema>;
+
+export const HEATMAP_TYPES = ['all', 'harassment', 'assault', 'theft', 'stalking'] as const;
+export type HeatmapType = (typeof HEATMAP_TYPES)[number];
+
+export const HeatmapQuerySchema = z
+  .object({
+    type:   z.preprocess((v) => (v === '' ? undefined : v), z.enum(HEATMAP_TYPES).default('all')),
+    months: num(z.number().int().min(1).max(24)).default(6),
+    north:  optionalNum(lat),
+    south:  optionalNum(lat),
+    east:   optionalNum(lng),
+    west:   optionalNum(lng),
+  })
+  .superRefine((q, ctx) => {
+    const given = [q.north, q.south, q.east, q.west].filter((v) => v !== undefined).length;
+    if (given !== 0 && given !== 4) {
+      ctx.addIssue({ code: 'custom', path: ['north'], message: 'Give all of north, south, east, west or none' });
+    } else if (given === 4) {
+      checkBoxOrder(q as { north: number; south: number; east: number; west: number }, ctx);
+    }
+  });
+export type HeatmapQuery = z.infer<typeof HeatmapQuerySchema>;
+
+export const AlternativesQuerySchema = pointOrLocation({
+  hour,
+  radius_km: num(z.number().min(0.5).max(5)).default(2),
+  min_score: num(z.number().min(0).max(100)).default(61),
+  limit:     num(z.number().int().min(1).max(10)).default(5),
+});
+export type AlternativesQuery = z.infer<typeof AlternativesQuerySchema>;

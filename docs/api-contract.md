@@ -112,7 +112,7 @@ Every URL below is the full URL the browser sends.
 | `GET /users/me` | **Yes** | Path matches. **Shape doesn't** (F10): `data.user` vs `data`. The nested user is camel (F9). |
 | `GET /users/me/contacts` | No | Not called by the frontend. The `emergency_contacts` table exists (Ananya has 3 seeded) and `CreateContactSchema` is already snake (`contact_name`, `contact_phone`, `notify_on_sos`…). |
 | dashboard `GET /scores?lat&lng` | No | The unmounted `maps.routes.ts:91` has `GET /maps/score?lat&lng&hour`: **different path**. Scores are stored **per location** (10 seeded) and time window, not per coordinate, so "score at a clicked point" needs a nearest-location rule (Decision D3). |
-| location page `GET /scores?location_id&hour` | No | No backend handler takes `location_id`. Factor keys in the database are `factor_harassment, _assault, _crime, _trafficking, _lighting, _police_proximity, _user_reports, _transport, _density, _hospital_proximity`. They hold **contribution points** (e.g. Aundh `factor_harassment` = 18.80 ≈ weight 0.20 × 94), *not* the 0–1 normalised value the page multiplies by 100. Weights are in `algorithm/safetyScore.js:68-101` (`FACTOR_WEIGHTS_DAY`/`_NIGHT`, keys `police`, `userReports`, `hospital`). There is no `advice` or `color` column; `category` is the enum `very_safe\|safe\|moderate_risk\|high_risk`. |
+| location page `GET /scores?location_id&hour` | No | No backend handler takes `location_id`. Factor keys in the database are `factor_harassment, _assault, _crime, _trafficking, _lighting, _police_proximity, _user_reports, _transport, _density, _hospital_proximity`. They hold **contribution points** (e.g. Aundh `factor_harassment` = 18.80 ≈ weight 0.20 × 94), *not* the 0–1 normalised value the page multiplies by 100. Weights are in `algorithm/safetyScore.js:68-101` (now `apps/api/src/lib/safetyScore.ts`) (`FACTOR_WEIGHTS_DAY`/`_NIGHT`, keys `police`, `userReports`, `hospital`). There is no `advice` or `color` column; `category` is the enum `very_safe\|safe\|moderate_risk\|high_risk`. |
 | `GET /maps/alternatives` | No (in the unmounted `maps.routes.ts:103`) | Path matches the unmounted route. Its query params are camel `radiusKm`/`minScore`, which matches the page today but not the snake convention. |
 | `POST /routes/suggest` | No | No route file. `origin`/`destination` are **free text**, so the backend must geocode them (Geocoding API, server-side), bounds-check them, and call the Routes API. |
 | `POST /reports` | No | The frontend doesn't call it (simulated). `user_reports` requires `lat`, `lng` and `occurred_at` (NOT NULL, no default), plus `report_type`. The form has **no coordinates and no time**, and the table has **no free-text location column**. The form's types (harassment, stalking, assault, theft, other) are all valid `report_type` values. `time_of_day` and `geom` are filled by the `trigger_report_pre_insert` trigger. |
@@ -253,16 +253,16 @@ Request and response fields are given in **wire (snake)** form. "Casing OK?" com
 |---|---|---|
 | D1 | Backend stays snake_case. `lib/api-client.ts` converts request bodies and params camel→snake and response `data` snake→camel (`lib/case.ts`). Keys already camelCase (the auth `user` object) pass through; **`toProfile` is not changed**. | done |
 | D2 | Socket auth reads the `access_token` cookie from the handshake. | SOS task |
-| D3 | Score at a point = the nearest seeded location within a cutoff, returning `distance_m`. A single `GET /scores` handles both `lat,lng` and `location_id`. | maps task |
+| D3 | **Overridden by the owner:** no snapping. The score is computed live for any point from `crime_records` and `user_reports` within 1 km (PostGIS `ST_DWithin` on geography), plus the nearest police station and hospital. The stored `safety_scores` row of the nearest location (≤ 2 km) is only a fallback when nothing is recorded nearby, and is marked `data_basis.source = "stored_fallback"`. A single `GET /scores` handles both `lat,lng` and `location_id`. | done |
 | D4 | Scores, alternatives and routes are public. `/users/*`, `/sos/*` and `POST /reports` need a session. While `NEXT_PUBLIC_REQUIRE_AUTH≠true`, a dead session never redirects from `/`, `/login`, `/dashboard`, `/search`, `/routes`, `/heatmap` or `/location/*` (`lib/auth-session.ts`). | client side done |
 | D5 | Next.js `/api/auth/{callback,logout}` removed; the client refreshes directly at `${API}/v1/auth/refresh`. | done |
 | D6 | Socket payloads stay camelCase. | SOS task |
 | D7 | New users land on `returnTo` or `/dashboard` (no `/onboarding`). | done |
-| D8 | The dashboard bottom sheet links to `/location/:id` using the `location_id` from D3. | maps task |
+| D8 | The dashboard bottom sheet links to `/location/:id` using `location.id` (nearest seeded location within 1.5 km) from the score response. | done |
 | D9 | Migration 011: `cancelled` added to `sos_status`, plus the listed `sos_alerts` columns and a `sos_location_pings` table. | SOS task |
 | D10 | Report coordinates come from `?lat&lng`, else GPS. Nullable `location_text`; `occurred_at` defaults to now; login is required (`is_anonymous` hides the identity). | reports task |
-| D11 | `weight` comes from `FACTOR_WEIGHTS_DAY`/`_NIGHT`, and `normalised_value = contribution / (weight × 100)`; the snake factor keys are as listed. | maps task |
-| D12 | Search moves to server-side `GET /maps/search` plus `POST /maps/geocode`. | routes/maps task |
+| D11 | `weight` comes from `FACTOR_WEIGHTS_DAY`/`_NIGHT`, and `normalised_value = contribution / (weight × 100)` (stored fallback; live scores take it from the algorithm); the snake factor keys are as listed. | done |
+| D12 | **Overridden by the owner:** no server-side search or autocomplete; the client's Places search stays. The legacy place/autocomplete and place/details calls were deleted with the old `maps.service.ts`. | done |
 
 ## Decisions I need from the owner
 
@@ -295,3 +295,59 @@ Request and response fields are given in **wire (snake)** form. "Casing OK?" com
   - Anonymous reports: still require login (identity hidden from others via `is_anonymous`; recommended), or allow logged-out submissions (needs reCAPTCHA, which `env.ts` already has a slot for)?
 - **D11 – Factor payload.** The database stores contribution points per factor; the page wants `normalised_value` (0–1), `weight` and `contribution`. Derive `weight` from `FACTOR_WEIGHTS_DAY`/`_NIGHT` and `normalised_value = contribution / (weight × 100)` (recommended)? Also confirm the 10 factor key names in snake form: `harassment, assault, crime, trafficking, lighting, police_proximity, user_reports, transport, density, hospital_proximity`.
 - **D12 – Search page.** It uses legacy Places in the browser. Replace it with server-side `GET /maps/search` (database locations) plus `POST /maps/geocode` (Geocoding API) in the routes/maps task, or leave it out of the demo?
+
+## 9. Maps / scores endpoints as built (2026-12-23)
+
+All are public (D4), `GET`, under `/api/v1`, and return `{ success: true, data }`. Every coordinate is checked against the Pune box (lat 18.43–18.63, lng 73.73–73.99): outside it → 400 `OUT_OF_BOUNDS`. A bad query → 400 `VALIDATION_ERROR` with `error.fields` (per field). Query numbers may be strings; `hour` is 0–23 IST and defaults to the current IST hour.
+
+### `GET /scores?lat&lng[&hour]` or `?location_id[&hour]`
+Live score at the point (rounded to 3 decimals, ≈110 m) or at the location's coordinates. Redis cache 5 min, key `score:v1:{lat3}:{lng3}:h{hour}` (or `score:v1:loc:{id}:h{hour}`); header `X-Cache: HIT|MISS`. Unknown `location_id` → 404 `LOCATION_NOT_FOUND`.
+```
+point {lat,lng}
+location {id,name,ward_name,lat,lng,distance_m} | null     -- nearest seeded location ≤1.5 km (0 m for location_id)
+score 0–100, level very_safe|safe|moderate_risk|high_risk, label, color, advice
+hour, time_window morning|afternoon|evening|night, is_night, time_multiplier
+factors[] {name, label, weight, normalised_value 0–1, contribution (points /100)}
+   names: harassment, assault, crime, trafficking, lighting, police_proximity,
+          user_reports, transport, density, hospital_proximity
+nearest_police_station {id,name,phone,distance_m} | null
+nearest_hospital       {id,name,phone,distance_m} | null
+data_basis {source live|stored_fallback, radius_m 1000, window_months 12, crime_records,
+            crime_cases, user_reports, includes_sample_data,
+            stored_location_id?, stored_time_window?, stored_computed_at?, stored_is_expired?}
+model_version, computed_at, valid_until
+```
+
+### `GET /scores/viewport?north&south&east&west[&hour]`
+The box is intersected with Pune (no overlap → 400 `OUT_OF_BOUNDS`). Returns every seeded location in the box plus a 4×4 grid of live points, at most 25.
+```
+bounds {north,south,east,west}, hour, time_window, count
+markers[] {kind location|grid, lat, lng, location {id,name,ward_name}|null,
+           score, level, label, color, source, includes_sample_data}
+```
+
+### `GET /maps/emergency-services?lat&lng[&radius_m=3000 (100–10000)&type=all|police|hospital&limit=10 (1–25)]`
+`ST_DWithin` (geography metres) + KNN ordering; sorted by distance. With `type=all`, up to `limit` of each kind.
+```
+origin {lat,lng}, radius_m, type, count
+services[] {id, kind police|hospital, name, address, ward_name, lat, lng, phone, is_24hr, distance_m,
+            women_helpdesk? (police), hospital_type?, has_emergency_ward?, has_women_ward? (hospital)}
+```
+
+### `GET /maps/heatmap[?type=all|harassment|assault|theft|stalking&months=6 (1–24)&north&south&east&west]`
+Bounds are all-or-none. Points are `crime_records` aggregated on a 4-decimal grid; `weight = Σ case_count × severity_weight`. Chip groups: harassment = harassment + eve_teasing + molestation; assault = assault + rape + domestic_violence + kidnapping + murder; theft = theft + robbery; stalking = stalking. Redis cache 10 min per (type, months, bbox); `X-Cache` header.
+```
+type, window_months, bounds|null, count, max_weight, total_cases,
+includes_sample_data   -- TRUE → label the layer "Sample data" (seeds/06 is synthetic)
+points[] {lat, lng, weight, cases}
+```
+
+### `GET /maps/alternatives?lat&lng | location_id [&radius_km=2 (0.5–5)&min_score=61&limit=5 (1–10)&hour]`
+Seeded locations within the radius whose live score is ≥ `min_score` **and** higher than the reference, ranked by score desc, then distance.
+```
+reference {location_id|null, name|null, lat, lng, score, level}
+hour, radius_km, min_score, count
+alternatives[] {location_id, name, ward_name, lat, lng, score, level, label, color, distance_m, distance_km}
+```
+
+Removed: `/maps/geocode`, `/maps/search`, `/maps/score` (replaced by `/scores`).
