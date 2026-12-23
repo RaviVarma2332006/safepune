@@ -20,7 +20,7 @@ This is the contract for the next tasks: maps/scores, reports/users, SOS and rou
 | Socket.io URL | `NEXT_PUBLIC_API_URL.replace('/api','')`, which is `http://localhost:5000`, path `/socket.io/` (`stores/sos-store.ts:78`). |
 | Envelope | Success `{ success: true, data }`. Error `{ success: false, error: { code, message, fields?, correlationId } }`. Every mounted route uses it, including the 404 handler and malformed JSON (verified). |
 | Validation status | **400** `VALIDATION_ERROR` with a `fields` map, for auth (changed in `63ecfc3`). The unmounted `sos.controller.ts:113,125` and `maps.controller.ts` still return **422**; they must use 400 when rewritten. |
-| Auth transport | httpOnly cookies. `access_token` (Path `/`, 15 min) and `refresh_token` (Path `/api/v1/auth`, 7 days), both `SameSite=Lax`, `Secure` in production only. The backend also accepts `Authorization: Bearer`. |
+| Auth transport | httpOnly cookies. `access_token` (Path `/`, 15 min) and `refresh_token` (Path `/api/v1/auth`, 7 days), both `SameSite=Lax`, `Secure` in production only. The backend also accepts `Authorization: Bearer`. Browser requests (with an `Origin` header) never get token strings in a JSON body; clients without `Origin` (mobile, curl) still receive `access_token` / `refresh_token` fields from verify-otp, google and refresh. |
 | Coordinates | Every incoming lat/lng is checked against the Pune box (lat 18.43–18.63, lng 73.73–73.99). Outside it, the API returns 400 `OUT_OF_BOUNDS`. |
 | Casing on the wire | Proposed: **snake_case for every REST key** (section 6). Today the backend is mixed (see F9). |
 
@@ -137,7 +137,8 @@ OPTIONS /api/v1/auth/request-otp   Origin: http://localhost:3000
 POST /api/v1/auth/request-otp {"phone":"+919900000005"}
   {"success":true,"data":{"message":"OTP sent","expires_in":300,"retry_after":60}}
 
-POST /api/v1/auth/verify-otp
+POST /api/v1/auth/verify-otp   (no Origin header: curl, mobile, scripts. A browser request, i.e. one with an
+  Origin header, gets the same body without access_token / refresh_token: tokens only travel as httpOnly cookies)
   {"success":true,"data":{"access_token":"eyJhbGciOiJI…","refresh_token":"eyJhbGciOiJI…",
    "token_type":"Bearer","expires_in":900,"is_new_user":false,
    "user":{"id":"00000000-0000-0000-0000-000000000005","phone":"+919900000005",
@@ -147,7 +148,7 @@ POST /api/v1/auth/verify-otp
 GET /api/v1/users/me   (cookie)
   {"success":true,"data":{"user":{ …same camelCase profile… }}}
 
-POST /api/v1/auth/refresh   (cookie)
+POST /api/v1/auth/refresh   (cookie; token fields omitted for browser requests, as above)
   {"success":true,"data":{"access_token":"eyJhbGciOiJI…","refresh_token":"eyJhbGciOiJI…","token_type":"Bearer","expires_in":900}}
 
 POST /api/v1/auth/logout {"all_devices":false}

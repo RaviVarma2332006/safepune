@@ -114,7 +114,10 @@
         "lines": 75,
         "statements": 75
       }
-    }
+    },
+    "setupFiles": [
+      "<rootDir>/jest.setup-env.js"
+    ]
   },
   "eslintConfig": {
     "parser": "@typescript-eslint/parser",

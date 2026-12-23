@@ -12,8 +12,8 @@
  * Redis keys afterwards.
  */
 
-// Loads apps/api/.env before lib/env.ts parses process.env (NODE_ENV=test is kept).
-import 'dotenv/config';
+// apps/api/.env (or test defaults) is loaded by jest.setup-env.js before
+// lib/env.ts parses process.env.
 
 import { db } from '@/lib/db';
 import { jwt } from '@/lib/jwt';

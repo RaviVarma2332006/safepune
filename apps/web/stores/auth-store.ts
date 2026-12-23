@@ -21,7 +21,7 @@
  *   lead.
  *
  * INITIALIZATION:
- *   On every page load, `initializeAuth()` calls GET /api/v1/users/me with
+ *   On every page load with the sp_session marker set, `initializeAuth()` calls GET /api/v1/users/me with
  *   the httpOnly cookie. If it succeeds, the store is populated. If it
  *   fails with 401, the user is unauthenticated. This is the canonical
  *   hydration pattern for cookie-based auth in Next.js App Router — the
@@ -53,7 +53,7 @@ import axios from 'axios';
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import type { LogoutResponse } from '@/types/api.types';
-import { clearSessionHint } from '@/lib/auth-session';
+import { clearSessionHint, hasSessionHint } from '@/lib/auth-session';
 
 /** GET /api/v1/users/me — `data` payload (keys camelCased by api-client). */
 interface MeResponse {
@@ -313,6 +313,14 @@ export const useAuthStore = create<AuthStore>()(
 
         // Guard against concurrent calls
         if (isLoading) return;
+
+        // No sp_session marker = never logged in on this browser (or logged
+        // out): skip the call that could only answer 401 (a red console error
+        // on every public page load for logged-out visitors).
+        if (!force && !hasSessionHint()) {
+          set({ user: null, isAuthenticated: false, isLoading: false, authChecked: true, initError: null });
+          return;
+        }
 
         set({ isLoading: true, initError: null });
 

@@ -67,6 +67,8 @@ npm run dev                 # turbo: API and web together
 
 Before a demo, run `npm run preflight`. It checks the Docker containers, Redis, API health, the web app, seed data counts, scores, heatmap, search, routes, and that no SOS alert is still open. It prints PASS or FAIL per line with a fix hint and exits 1 on any failure.
 
+Before and after a demo, run `npm run demo:reset`. It clears the OTP limits of the demo phones, cancels open SOS alerts of the demo users, deletes reports filed by demo users in the last 24 hours whose description starts with `[TEST]`, and restores Ananya's seeded contacts and language. It refuses to run with `NODE_ENV=production` or against a non-local database. The full 5-minute walkthrough, with a troubleshooting table, is in [docs/demo-script.md](docs/demo-script.md).
+
 ## Demo accounts and OTP login
 
 Login is by phone number and a one-time code. In development `SMS_PROVIDER=console`, so no SMS is sent: the code is printed in a boxed "SMS (SMS_PROVIDER=console, not actually sent)" block in the API terminal (the `npm run dev` output). The API rate-limits OTP requests per phone, with a 60-second cooldown between codes, so don't request codes in a fast loop.
@@ -115,7 +117,7 @@ Restart `npm run dev` after changing an env file. `NEXT_PUBLIC_*` values are inl
 | Command | What it runs |
 |---|---|
 | `npm run check` | API `tsc --noEmit`, web `tsc --noEmit`, then the API Jest tests |
-| `npm test -w safepune-api` | API Jest tests only (the auth hardening suite needs Docker; `SKIP_DB_TESTS=1` skips it) |
+| `npm test -w safepune-api` | API Jest tests only. The auth hardening suite needs Docker; `SKIP_DB_TESTS=1` skips it. Works without `apps/api/.env` (test defaults are filled in by `jest.setup-env.js`) |
 | `npm run check:case -w safepune-web` | Self-check of the snake_case/camelCase conversion (needs Node 22.18 or newer) |
 | `npm run preflight` | Pre-demo checks against the running stack |
 | `NEXT_DIST_DIR=.next-build npm run build -w safepune-web` | Production web build into a separate folder, safe while the dev server runs |
@@ -133,9 +135,15 @@ Web linting is not configured: there is no ESLint config, so `next lint` would o
 - **No moderation UI.** User reports are stored without a moderation screen; the moderator roles exist in the data but have no UI.
 - **Stale fallback scores.** When live scoring fails, the API falls back to stored scores, which can be out of date.
 - **No onboarding.** New users go straight to the app; there is no `/onboarding` page.
+- **OTP limits.** At most 5 codes per phone per hour, one per minute, and 10 per network per hour. `npm run demo:reset` clears the per-phone limits; the per-network limit lives in the API process and resets when `npm run dev` restarts.
+- **Slow public servers.** Route suggestions call the public Valhalla server one request per second; under load (many people planning routes at once) a request can take 30–45 s.
+- **Build needs internet.** The web build downloads its Google Fonts at build time (`next/font/google`); an offline build fails.
+- **Billing dialog on phones.** Without billing, Google shows a "can't load Google Maps correctly" dialog; on a phone the app's top bar covers the top of its OK button (tap its lower edge).
 - **Offline.** The service worker only caches the offline page and static assets. The map, scores and SOS need a network connection; the offline page offers "Call 112" instead.
 
 ## More
 
 - API contract: [docs/api-contract.md](docs/api-contract.md)
+- Demo script: [docs/demo-script.md](docs/demo-script.md)
+- QA log (desktop and mobile walkthrough, security sweep, known issues): [docs/qa-log.md](docs/qa-log.md)
 - Working rules for this repo: [CLAUDE.md](CLAUDE.md)

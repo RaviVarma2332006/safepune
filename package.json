@@ -13,7 +13,8 @@
     "db:migrate": "node scripts/db-reset.js migrate",
     "db:seed": "node scripts/db-reset.js seed",
     "check": "npm run typecheck -w safepune-api && npm run typecheck -w safepune-web && npm test -w safepune-api",
-    "preflight": "node scripts/preflight.js"
+    "preflight": "node scripts/preflight.js",
+    "demo:reset": "node scripts/demo-reset.js"
   },
   "devDependencies": {
     "pg": "^8.11.3",

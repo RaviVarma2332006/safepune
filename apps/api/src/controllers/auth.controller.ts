@@ -169,6 +169,17 @@ function setAuthCookies(res: Response, tokens: TokenPair): void {
 }
 
 /**
+ * Token strings for the JSON body. Browsers (any request with an Origin
+ * header, i.e. the web app's cross-origin fetch) get the tokens only as
+ * httpOnly cookies, so page scripts can never read them. Clients without an
+ * Origin (mobile, curl, scripts) still get the OAuth-style fields.
+ */
+function bodyTokens(req: Request, tokens: TokenPair): { access_token?: string; refresh_token?: string } {
+  if (req.headers.origin) return {};
+  return { access_token: tokens.accessToken, refresh_token: tokens.refreshToken };
+}
+
+/**
  * Clear both auth cookies on logout.
  * `clearCookie` options (path, sameSite, secure) must match the options used
  * when the cookie was set, or the browser will not recognise it as the same
@@ -239,7 +250,8 @@ export async function requestOtp(req: Request, res: Response): Promise<void> {
  * Success:
  *   200 if the account already existed, 201 if this call created a new account.
  *   `{ success: true, data: {
- *        access_token, refresh_token, token_type: "Bearer", expires_in,
+ *        access_token, refresh_token (omitted for browsers: Origin header set),
+ *        token_type: "Bearer", expires_in,
  *        is_new_user, user: UserProfile
  *      } }`
  *
@@ -270,8 +282,7 @@ export async function verifyOtp(req: Request, res: Response): Promise<void> {
   res.status(result.isNewUser ? 201 : 200).json({
     success: true,
     data: {
-      access_token:  result.accessToken,
-      refresh_token: result.refreshToken,
+      ...bodyTokens(req, result),
       token_type:    TOKEN_TYPE,
       expires_in:    result.expiresIn,
       is_new_user:   result.isNewUser,
@@ -340,8 +351,7 @@ export async function refresh(req: Request, res: Response): Promise<void> {
     res.status(200).json({
       success: true,
       data: {
-        access_token:  tokens.accessToken,
-        refresh_token: tokens.refreshToken,
+        ...bodyTokens(req, tokens),
         token_type:    TOKEN_TYPE,
         expires_in:    tokens.expiresIn,
       },
@@ -462,8 +472,7 @@ export async function googleAuth(req: Request, res: Response): Promise<void> {
   res.status(200).json({
     success: true,
     data: {
-      access_token:  result.accessToken,
-      refresh_token: result.refreshToken,
+      ...bodyTokens(req, result),
       token_type:    TOKEN_TYPE,
       expires_in:    result.expiresIn,
       is_new_user:   result.isNewUser,

@@ -9,7 +9,8 @@ Monorepo: npm workspaces + turbo. `apps/api` (Express + TypeScript, PostgreSQL/P
 - Never run `npm run build` for the web app while its dev server is up (it overwrites `.next`). Build into another folder: `NEXT_DIST_DIR=.next-build npm run build -w safepune-web`. Before starting any server, check who listens on :5000 / :3000 and reuse the running one.
 - Env files are git-ignored. Variable names are documented in `apps/api/.env.example` and `apps/web/.env.example`; keep them in step with `apps/api/src/lib/env.ts` and the `process.env.*` reads in `apps/web`.
 
-- `npm run check` = both typechecks + API tests (needs Docker up). `npm run preflight` (`scripts/preflight.js`) = pre-demo PASS/FAIL checks against the running stack; keep it in step with the demo script in `README.md`.
+- `npm run check` = both typechecks + API tests (needs Docker up). `npm run preflight` (`scripts/preflight.js`) = pre-demo PASS/FAIL checks against the running stack; keep it in step with the demo script in `docs/demo-script.md`. `npm run demo:reset` (`scripts/demo-reset.js`) puts the demo accounts back; test reports must start with `[TEST]` so it can remove them.
+- Auth responses to browser requests (with an `Origin` header) carry no token strings in the body; keep it that way.
 
 ## PWA
 - `apps/web/public/sw.js` registers in production only (dev actively unregisters it). It caches only `/offline` and static assets (`/_next/static`, icons, manifest) in a versioned cache: bump `CACHE_VERSION` when changing it. Never cache `/api`, RSC/`_next/data` responses or page HTML; failed navigations get `/offline`.
