@@ -1,0 +1,280 @@
+# SafePune API contract (frontend ↔ backend audit)
+
+Audited 2026-12-23 against commit `63ecfc3`. This audit changed no source files.
+This is the contract for the next tasks: maps/scores, reports/users, SOS and routes.
+
+**How it was checked**
+- Every API call site in `apps/web` (`app/`, `stores/`, `components/`, `hooks/`, `lib/`, plus `features/`, `middleware.ts` and `types/`) was found by grep and read in full.
+- Backend shapes come from the controllers and from live `curl` against the running API on :5000 (section 5).
+- The database columns and enums were queried from the live `safepune` database.
+- The Next.js routes (`/api/auth/*`, `/onboarding`, `/profile`) were probed on a temporary `next dev` instance.
+
+---
+
+## 1. Conventions (current state, and what this contract assumes)
+
+| Item | Value |
+|---|---|
+| API base URL (browser) | `${NEXT_PUBLIC_API_URL}/v1`. `.env.local` sets `http://localhost:5000/api`, so the base is **`http://localhost:5000/api/v1`**. The `/v1` is appended once, in `lib/api-client.ts:174`. Call sites pass paths like `/scores`. |
+| Next.js routes (same origin) | `http://localhost:3000/api/auth/*`, called with plain `fetch` or `axios`, not through the API instance. |
+| Socket.io URL | `NEXT_PUBLIC_API_URL.replace('/api','')`, which is `http://localhost:5000`, path `/socket.io/` (`stores/sos-store.ts:78`). |
+| Envelope | Success `{ success: true, data }`. Error `{ success: false, error: { code, message, fields?, correlationId } }`. Every mounted route uses it, including the 404 handler and malformed JSON (verified). |
+| Validation status | **400** `VALIDATION_ERROR` with a `fields` map, for auth (changed in `63ecfc3`). The unmounted `sos.controller.ts:113,125` and `maps.controller.ts` still return **422**; they must use 400 when rewritten. |
+| Auth transport | httpOnly cookies. `access_token` (Path `/`, 15 min) and `refresh_token` (Path `/api/v1/auth`, 7 days), both `SameSite=Lax`, `Secure` in production only. The backend also accepts `Authorization: Bearer`. |
+| Coordinates | Every incoming lat/lng is checked against the Pune box (lat 18.43–18.63, lng 73.73–73.99). Outside it, the API returns 400 `OUT_OF_BOUNDS`. |
+| Casing on the wire | Proposed: **snake_case for every REST key** (section 6). Today the backend is mixed (see F9). |
+
+---
+
+## 2. `lib/api-client.ts` findings
+
+| # | Finding |
+|---|---|
+| F1 | **Cookies travel.** The instance has `withCredentials: true` (`:176`). localhost:3000 → localhost:5000 is *same-site* (ports don't affect site), so the `SameSite=Lax` cookies are sent. CORS was verified live: preflight returns `Access-Control-Allow-Origin: http://localhost:3000` and `Access-Control-Allow-Credentials: true` (section 5). This also holds for `safepune.in` → `api.safepune.in`. It **breaks** if web and API are deployed on different registrable domains (e.g. `*.vercel.app` + `*.onrender.com`); that would need `SameSite=None; Secure`. |
+| F2 | **Cookies only.** No `Authorization` header is ever set; the request interceptor (`:188-194`) only adds `X-Correlation-ID`. JavaScript can't read the httpOnly token, so nothing in the browser can attach one. That's why the socket handshake has no token (F11). |
+| F3 | **Envelope unwrap:** `apiGet`, `apiPost`, `apiPatch` and `apiDelete` return `response.data.data` (`:301,320,339,358`). They don't check `success` and don't validate shape. Errors stay as `AxiosError`; `getApiErrorMessage`, `getApiFieldErrors` and `isApiError` read `error.response.data.error.{message,fields,code}`. These work with any status code (the "422" in the `getApiFieldErrors` comment is stale; nothing calls that function). |
+| F4 | **401 handling.** Any 401 is treated as "access token expired", except on `/auth/refresh`, `/auth/verify-otp`, `/auth/google` and `/auth/request-otp` (`:222-231`). The client then refreshes, with concurrent 401s collapsed into one in-flight `refreshPromise` (`:139-161`), and retries the original request once, guarded by `_retried`. If the refresh fails, `handleSessionExpired()` clears the auth store and sets `window.location.href = /login?returnTo=…` (`:259-274`). |
+| F5 | **The refresh target doesn't exist.** The refresh calls the Next.js route `POST /api/auth/refresh` (`:144`). There is no such route file: only `app/api/auth/callback` and `app/api/auth/logout` exist, and the probe returned **404**. **Every 401 therefore ends in a hard redirect to `/login`**, even with a valid refresh cookie. |
+| F6 | **Probable redirect loop for logged-out users (from reading the code; not yet seen in a browser).** `app/providers.tsx:25` runs `initializeAuth()` on *every* page, including `/login`. It calls `GET /users/me`, which returns 401 `MISSING_TOKEN`; the client then tries the refresh (404, per F5), and `handleSessionExpired` loads `/login?returnTo=%2Flogin`, which starts the cycle again. `initializeAuth` has its own handling for `MISSING_TOKEN` (`stores/auth-store.ts:311`), but the interceptor runs first. The same chain means that once `/scores` and the other endpoints exist, **any anonymous 401 navigates away**, even with `NEXT_PUBLIC_REQUIRE_AUTH=false`. |
+| F7 | **No case conversion anywhere.** The `types/api.types.ts` header (lines 13-17) claims "Axios interceptors … convert on the way in". No such interceptor exists. Call sites use whatever casing the server sends, which is why the Prompt-1 `*Wire` types were added. |
+| F8 | Request bodies and params are sent as-is. Call sites currently mix the two: `location_id` (snake) next to `radiusKm`/`minScore` (camel) in the same file (section 3). |
+
+### Backend findings that affect the contract
+
+| # | Finding |
+|---|---|
+| F9 | **The backend is not uniformly snake_case.** The auth token fields are snake (`access_token`, `expires_in`, `is_new_user`), but the nested `user` (`UserModel.toProfile`) is **camelCase** (`fullName`, `isVerified`, `preferredLanguage`). That is intentional per `auth.controller.ts:24-31`, which says "matches every other domain object returned by this backend". The unmounted `sos.controller.ts` `formatAlert` is snake. The socket payloads (`lib/socket.ts`) are camel. And `maps.controller.ts` reads camel query params (`radiusKm`, `minScore`). |
+| F10 | **`GET /users/me` returns `data: { user: {...} }`**, but `stores/auth-store.ts:297` does `apiGet<AuthUser>('/users/me')` and stores `data` itself as the profile. So `user.fullName`, `user.role` and the rest are `undefined` after a page reload. Login itself works, because it reads `result.user`. |
+| F11 | **The socket handshake can't authenticate.** `sos/page.tsx:671` calls `triggerSos('button', '')` with the comment "socket reads from httpOnly cookie". But `lib/socket.ts:234-246` only reads `handshake.auth.token` or the `Authorization` header, never the cookie. Every connect would fail with `MISSING_TOKEN`. |
+| F12 | **`SOCKET_URL` derivation is fragile.** `'https://api.safepune.in/api'.replace('/api','')` gives `https:/.safepune.in/api` (verified with node). It only works while the host doesn't start with `api.`. |
+
+---
+
+## 3. Inventory of every API call in `apps/web`
+
+Every URL below is the full URL the browser sends.
+
+**API base (`lib/api-client.ts`):** `B` = `http://localhost:5000/api/v1`.
+
+**Next.js routes (same origin):** `N` = `http://localhost:3000`.
+
+| # | File:line | Method | Full URL | Sends | Reads from `data` |
+|---|---|---|---|---|---|
+| 1 | `app/login/page.tsx:196` | POST | `B/auth/request-otp` | body `{ phone: "+91XXXXXXXXXX" }` | nothing; checks error codes `RATE_LIMITED`, `ACCOUNT_SUSPENDED` |
+| 2 | `app/login/page.tsx:409` | POST | `B/auth/request-otp` (resend) | body `{ phone }` | nothing |
+| 3 | `app/login/page.tsx:315` | POST | `B/auth/verify-otp` | body `{ phone, otp }` | `user` (as `AuthUser`, camel), `is_new_user`; codes `OTP_EXPIRED`, `INVALID_OTP`, `TOO_MANY_ATTEMPTS`. Local type at `:79` is snake. |
+| 4 | `app/login/page.tsx:563` | POST | `B/auth/google` | body `{ id_token }` | `user`; code `GOOGLE_NOT_LINKED` |
+| 5 | `stores/auth-store.ts:297` | GET | `B/users/me` | — | the whole `data` as `AuthUser` ← **mismatch, F10**; codes `MISSING_TOKEN`, `TOKEN_EXPIRED`, `INVALID_TOKEN` |
+| 6 | `stores/auth-store.ts:338` | POST | `B/auth/logout` | body `{ all_devices: boolean }` | nothing (errors swallowed) |
+| 7 | `stores/auth-store.ts:348` | POST | `N/api/auth/logout` (raw `fetch`, `credentials: 'include'`) | — | nothing |
+| 8 | `app/api/auth/logout/route.ts:106` | POST | server-side `fetch` to `http://localhost:5000/api/v1/auth/logout` | header `Authorization: Bearer <access cookie>`; body `{ refresh_token: <cookie at Path /api/auth> \| null, all_devices }` | `response.ok` only |
+| 9 | `lib/api-client.ts:142` | POST | `N/api/auth/refresh` (bare `axios`, `withCredentials`) | `{}` | nothing; **route doesn't exist (404), F5** |
+| 10 | `app/(auth)/dashboard/page.tsx:172` | GET | `B/scores?lat=18.520400&lng=73.856700` (`toFixed(6)` strings) | query `lat`, `lng` | `score` only (falls back to `mockScoreFromCoords` on any error, or if `score` is falsy) |
+| 11 | `app/(auth)/location/[id]/page.tsx:277` | GET | `B/scores?location_id=<uuid>&hour=9\|14\|18\|22` | query `location_id`, `hour` | `name`, `wardName`, `lat`, `lng`, `score`, `advice`, `timeWindow`, `isNight`, `timeMultiplier`, `validUntil`, `factors{key → {normalisedValue (0–1, multiplied by 100), weight, contribution}}`. All camel. |
+| 12 | `app/(auth)/location/[id]/page.tsx:290` | GET | `B/maps/alternatives?lat=&lng=&radiusKm=2&minScore=61` | query `lat`, `lng`, `radiusKm`, `minScore` (camel) | `alternatives[].{locationId, name, wardName, score, distanceKm}` |
+| 13 | `app/(auth)/routes/page.tsx:272` | POST | `B/routes/suggest` | body `{ origin: string, destination: string, mode: 'walking'\|'transit'\|'driving' }`. Origin is free text, pre-filled as `"18.52040, 73.85670"` from the user position; destination comes from `?destination=lat,lng` or is typed. | `routes[].{id, rank, avgScore, minScore, summary, distanceKm, durationMins}`; `origin`, `destination` (camel; `polyline`/`waypoints` are typed but never drawn) |
+| 14 | `stores/sos-store.ts:331` | POST | `B/sos` | body `{ trigger_source: 'button', lat, lng }` (from `getCurrentPosition`) | `alert.{id, triggered_at, contacts_notified[]}` (declares `nearest_police_station_id`, never reads it). The `contacts_notified` items are typed camel (`contactId`, `contactPhone`, `channel`, `notifiedAt`, `delivered`). |
+| 15 | `stores/sos-store.ts:382` | POST | `B/sos/:id/resolve` | no body | nothing |
+| 16 | `stores/sos-store.ts:408` | POST | `B/sos/:id/cancel` | body `{ cancelled_reason }` | nothing |
+| 17 | `stores/sos-store.ts:657` | GET | `B/sos/:id` | — | `alert.{status, contacts_notified, resolved_at}`. Only inside `rehydrateSosSession`, which **nothing calls**. |
+| 18 | `stores/sos-store.ts:442` | WS | `io('http://localhost:5000', { auth: { token: '' }, transports: ['websocket','polling'], reconnectionAttempts: 10 })` | handshake `auth.token` (always `''` from the sos page, F11) | — |
+| 19 | `stores/sos-store.ts:459` | emit | `sos:join` | `{ sosAlertId }`, with an ack | ack `{ ok, data?.recentPings[] }` → `locationTrail` |
+| 20 | `stores/sos-store.ts:584` | emit | `sos:ping` (at most once every 5 s, from `watchPosition`) | `{ sosAlertId, lat, lng, accuracyMeters?, batteryLevel? }`, with an ack | ack `{ ok }` |
+| 21 | `stores/sos-store.ts:542` | emit | `sos:leave` | `{ sosAlertId }` | — |
+| 22 | `stores/sos-store.ts:490` | on | `sos:location_update` | — | `{ sosAlertId, lat, lng, accuracyMeters?, batteryLevel?, recordedAt }` |
+| 23 | `stores/sos-store.ts:509` | on | `sos:status_update` | — | `{ sosAlertId, status, resolvedAt? }` |
+| 24 | `stores/sos-store.ts:531` | on | `sos:error` | — | `{ code, message }` |
+
+### Features with no API call at all
+
+| Feature | Where | What it does instead |
+|---|---|---|
+| Report submit | `app/(auth)/report/page.tsx:36` | `setTimeout(1200)`, then shows "submitted". The form holds `type` (harassment\|stalking\|assault\|theft\|other), `severity` 1–5, free-text `location`, `desc` and `anonymous`. It does **not** read the `?lat&lng&location` that the location page passes (`location/[id]/page.tsx:592`). |
+| Recent reports, incident ticker | `app/(auth)/dashboard/page.tsx` | hard-coded mock incidents; no `/reports/recent` call anywhere. |
+| Emergency contacts | — | no `/users/me/contacts` call anywhere. The SOS page links to `/profile#contacts`, which is **404**. Contact types exist only in `types/api.types.ts`. |
+| Heatmap data | `app/(auth)/heatmap/page.tsx` | stub page. The old version (`git show 813e694:…`) used client-side `Math.random()` clusters and never called the API. |
+| Emergency services | `components/map/EmergencyPin.tsx`, `stores/map-store.ts:493` | `EmergencyPin` is never rendered and `setEmergencyMarkers` is never called. No lookup exists. |
+| Nearest police station on the SOS screen | `stores/sos-store.ts:118,143` | `nearestPoliceStation` is never set. |
+| Search | `app/(auth)/search/page.tsx:189` | browser-side **legacy** Places `AutocompleteService` and `PlacesService`, which can't be enabled on new GCP projects (CLAUDE.md), plus `mockScore()`. |
+| Reverse geocoding | `app/(auth)/dashboard/page.tsx:76` | browser-side `google.maps.Geocoder`, falling back to `"lat, lng"`. |
+
+`types/api.types.ts` declares many more shapes (score batch, crime trends, admin, moderation, contact CRUD). Apart from `RequestOtpWireResponse`, `LogoutResponse` and `SosAlertWireResponse`, **nothing imports it**: the pages declare their own local types.
+
+---
+
+## 4. Endpoint-by-endpoint: does the backend match?
+
+"Exists today" means mounted in `app.ts`. The `maps.routes.ts`, `maps.controller.ts`, `sos.controller.ts`, `sos.service.ts` and `lib/socket.ts` files exist but don't compile and aren't mounted. There is **no** `sos.routes.ts`, `sos.repo.ts`, `scores.*`, `reports.*` or `routes.*` file.
+
+| Check | Exists today? | Path / fields / casing |
+|---|---|---|
+| auth `request-otp`, `verify-otp`, `refresh`, `logout`, `google` | **Yes** | Paths and bodies match. Every error code the login page checks is real: `RATE_LIMITED` 429, `ACCOUNT_SUSPENDED` 403, `OTP_EXPIRED` 410, `INVALID_OTP` 401, `TOO_MANY_ATTEMPTS` 429, `GOOGLE_NOT_LINKED` 404. The local snake `VerifyOtpResponse` matches the wire. |
+| `GET /users/me` | **Yes** | Path matches. **Shape doesn't** (F10): `data.user` vs `data`. The nested user is camel (F9). |
+| `GET /users/me/contacts` | No | Not called by the frontend. The `emergency_contacts` table exists (Ananya has 3 seeded) and `CreateContactSchema` is already snake (`contact_name`, `contact_phone`, `notify_on_sos`…). |
+| dashboard `GET /scores?lat&lng` | No | The unmounted `maps.routes.ts:91` has `GET /maps/score?lat&lng&hour`: **different path**. Scores are stored **per location** (10 seeded) and time window, not per coordinate, so "score at a clicked point" needs a nearest-location rule (Decision D3). |
+| location page `GET /scores?location_id&hour` | No | No backend handler takes `location_id`. Factor keys in the database are `factor_harassment, _assault, _crime, _trafficking, _lighting, _police_proximity, _user_reports, _transport, _density, _hospital_proximity`. They hold **contribution points** (e.g. Aundh `factor_harassment` = 18.80 ≈ weight 0.20 × 94), *not* the 0–1 normalised value the page multiplies by 100. Weights are in `algorithm/safetyScore.js:68-101` (`FACTOR_WEIGHTS_DAY`/`_NIGHT`, keys `police`, `userReports`, `hospital`). There is no `advice` or `color` column; `category` is the enum `very_safe\|safe\|moderate_risk\|high_risk`. |
+| `GET /maps/alternatives` | No (in the unmounted `maps.routes.ts:103`) | Path matches the unmounted route. Its query params are camel `radiusKm`/`minScore`, which matches the page today but not the snake convention. |
+| `POST /routes/suggest` | No | No route file. `origin`/`destination` are **free text**, so the backend must geocode them (Geocoding API, server-side), bounds-check them, and call the Routes API. |
+| `POST /reports` | No | The frontend doesn't call it (simulated). `user_reports` requires `lat`, `lng` and `occurred_at` (NOT NULL, no default), plus `report_type`. The form has **no coordinates and no time**, and the table has **no free-text location column**. The form's types (harassment, stalking, assault, theft, other) are all valid `report_type` values. `time_of_day` and `geom` are filled by the `trigger_report_pre_insert` trigger. |
+| `GET /reports/recent` | No | Not called anywhere. |
+| heatmap data | No (unmounted `maps.routes.ts:97` `/maps/heatmap`, returning GeoJSON for the removed `HeatmapLayer`) | Not called; the page is a stub. |
+| emergency services | No (unmounted `maps.routes.ts:109` `/maps/emergency-services?lat&lng&radiusKm&type`) | Not called. The `police_stations` table (15 rows) and `hospitals` (14) are ready, with GIST-indexed `geom`. |
+| SOS REST `POST /sos`, `/:id/resolve`, `/:id/cancel`, `GET /:id` | No (controller unmounted, no routes file, no repository) | Paths and body fields match the controller (`trigger_source`, `cancelled_reason`, snake). The **database can't store what the controller returns.** `sos_alerts` has only `id, user_id, latitude, longitude, location, status, emergency_services_notified, resolved_at, created_at, updated_at`. It has no `trigger_source`, initial/last coordinates, `nearest_police_station_id`, `contacts_notified`, `cancelled_reason` or `resolved_by`. There is **no pings table**, but `socket.ts` and the controller read `findRecentPings`. The `sos_status` enum is `active, resolved, false_alarm`; the frontend uses `active, resolving, resolved, cancelled`. Also, `sos.controller.ts:1-40` replaces zod with an `any` shim and redeclares Express `Request`/`Response`, so it must be rewritten, not patched. |
+| socket events | No (`socket.ts` not attached to the HTTP server; `GET /socket.io/` returns 404) | Event names and payloads match exactly: `sos:join`/`sos:leave`/`sos:ping` in, `sos:location_update`/`sos:status_update`/`sos:error` out, all camelCase on both sides. The join ack also carries `status, initialLat, initialLng, lastLat, lastLng, triggeredAt`, which the client ignores. **The handshake doesn't match** (F11). The CORS origins in `socket.ts:73` are still hardcoded. |
+
+---
+
+## 5. Live response shapes (`curl`, API on :5000)
+
+Tokens are masked to their first 12 characters.
+
+```
+OPTIONS /api/v1/auth/request-otp   Origin: http://localhost:3000
+  204  Access-Control-Allow-Origin: http://localhost:3000
+       Access-Control-Allow-Credentials: true
+       Access-Control-Allow-Headers: Content-Type,Authorization,X-Correlation-ID
+
+POST /api/v1/auth/request-otp {"phone":"+919900000005"}
+  {"success":true,"data":{"message":"OTP sent","expires_in":300,"retry_after":60}}
+
+POST /api/v1/auth/verify-otp
+  {"success":true,"data":{"access_token":"eyJhbGciOiJI…","refresh_token":"eyJhbGciOiJI…",
+   "token_type":"Bearer","expires_in":900,"is_new_user":false,
+   "user":{"id":"00000000-0000-0000-0000-000000000005","phone":"+919900000005",
+     "fullName":"Priya Sharma","role":"verifier","preferredLanguage":"hi","isVerified":true,
+     "profilePhotoUrl":null,"createdAt":"2025-02-15T11:00:00.000Z","lastActiveAt":"2026-12-23T08:04:11.674Z"}}}
+
+GET /api/v1/users/me   (cookie)
+  {"success":true,"data":{"user":{ …same camelCase profile… }}}
+
+POST /api/v1/auth/refresh   (cookie)
+  {"success":true,"data":{"access_token":"eyJhbGciOiJI…","refresh_token":"eyJhbGciOiJI…","token_type":"Bearer","expires_in":900}}
+
+POST /api/v1/auth/logout {"all_devices":false}
+  {"success":true,"data":{"message":"Logged out successfully"}}
+
+GET /api/v1/scores?lat=18.520400&lng=73.856700   → 404 NOT_FOUND (envelope, with correlationId)
+GET /api/v1/maps/score?lat=18.5204&lng=73.8567   → 404
+GET /api/v1/users/me/contacts                    → 404
+GET /socket.io/?EIO=4&transport=polling          → 404
+
+Next.js (temporary next dev on :3000):
+POST /api/auth/refresh  → 404     POST /api/auth/logout → 200     POST /api/auth/callback {} → 422
+GET  /onboarding        → 404     GET  /profile         → 404
+```
+
+All mounted endpoints use the `{success,data}` envelope that `api-client` unwraps. The one mismatch is the `/users/me` payload shape (F10).
+
+---
+
+## 6. Casing recommendation
+
+**Backend:** snake_case for every REST key, in request bodies, query params and response `data`. That means:
+- `UserModel.toProfile` output goes snake: `full_name`, `preferred_language`, `is_verified`, `profile_photo_url`, `created_at`, `last_active_at`. This is a deliberate change to `auth.controller.ts`'s documented convention (Decision D1).
+- New query params go snake: `radius_km`, `min_score`, `location_id`.
+- Error `code` values stay UPPER_SNAKE.
+- `error.fields` keys are the snake wire field names.
+
+**Frontend:** convert in exactly one place, the `lib/api-client.ts` interceptors on the API axios instance:
+- **Request interceptor:** deep-convert camel → snake on `config.data` and `config.params`. Skip `FormData`, `Blob` and other non-plain objects.
+- **Response interceptor:** deep-convert snake → camel on **`response.data.data` only**. Leave `response.data.error` untouched, so `code` and `fields` keep their wire names.
+- Map keys are converted like any other key (e.g. `factors.police_proximity` becomes `factors.policeProximity`). UI labels come from a lookup, not from raw keys.
+- **Not** converted:
+  - the Next.js `/api/auth/*` routes (raw `fetch`, server-to-server);
+  - socket.io payloads (no axios). These are already camelCase on both sides; see D6.
+
+**What changes under this recommendation:**
+
+| File | Change |
+|---|---|
+| `lib/api-client.ts` | add the two interceptors (plus a small `lib/case.ts` helper); fix F5/F6 |
+| `types/api.types.ts` | **delete `RequestOtpWireResponse` and `SosAlertWireResponse`** (the Prompt-1 wire types go); the existing camel `RequestOtpResponse` / `SosAlert` become true; fix the header comment |
+| `app/login/page.tsx` | the local snake `VerifyOtpResponse` (`:79`) → the camel `VerifyOtpResponse` from `api.types`; `result.is_new_user` → `result.isNewUser`; `RequestOtpWireResponse` → `RequestOtpResponse` |
+| `stores/auth-store.ts` | logout body `{ all_devices }` → `{ allDevices }`; `/users/me` read as `{ user }` (F10) |
+| `stores/sos-store.ts` | `trigger_source` → `triggerSource`; `triggered_at` → `triggeredAt`; `contacts_notified` → `contactsNotified`; `nearest_police_station_id` → `nearestPoliceStationId`; `resolved_at` → `resolvedAt`; `cancelled_reason` → `cancelledReason`; `SosAlertWireResponse` → `SosAlert`. The socket handlers don't change. |
+| `app/(auth)/location/[id]/page.tsx` | params `location_id` → `locationId` (sent as `location_id`); `radiusKm`/`minScore` are sent as `radius_km`/`min_score`; the response stays camel as typed |
+| `app/(auth)/dashboard/page.tsx`, `app/(auth)/routes/page.tsx` | no change (already camel or single-word) |
+| `app/api/auth/logout/route.ts`, `app/api/auth/callback/route.ts` | no change (outside the instance; see D5) |
+
+---
+
+## 7. Contract table
+
+The demo's core flow is **login → map score → safer route → SOS → report**.
+- **Must**: the demo fails without it.
+- **Should**: visible in the demo, or it prevents a broken page.
+- **Skip**: not needed for the demo.
+
+Request and response fields are given in **wire (snake)** form. "Casing OK?" compares the wire with what the frontend reads today.
+
+| Endpoint | Used by | Request | Response `data` fields | Exists? | Casing OK? | Action |
+|---|---|---|---|---|---|---|
+| `POST /auth/request-otp` | `login/page.tsx:196,409` | `{phone}` | `message, expires_in, retry_after` | Yes | Yes (wire type) | **Must**: done. Switch to the camel type once the interceptor lands. |
+| `POST /auth/verify-otp` | `login/page.tsx:315` | `{phone, otp}` | `access_token, refresh_token, token_type, expires_in, is_new_user, user{…}` | Yes | Yes today (local snake type; camel `user`) | **Must**: change `user` to snake (D1) at the same time as the interceptor. Fix the `/onboarding` 404 (D7). |
+| `POST /auth/refresh` | `api-client.ts:142` (via the missing Next.js route) | cookie `refresh_token` | `access_token, refresh_token, token_type, expires_in` | Yes (backend) | n/a (response unread) | **Must**: point the client at `B/auth/refresh` directly with `withCredentials` (D5) and stop the redirect loop (F6). |
+| `POST /auth/logout` | `auth-store.ts:338` | `{all_devices}` | `message` | Yes | Yes | **Should**: works. Drop the redundant Next.js call (D5). |
+| `POST /auth/google` | `login/page.tsx:563` | `{id_token}` | same as verify-otp | Yes | Yes | **Skip** (needs a Google client ID and a linked email). |
+| `GET /users/me` | `auth-store.ts:297` | cookie | `user{id, phone, full_name, role, preferred_language, is_verified, profile_photo_url, created_at, last_active_at}` | Yes | **No**: shape (F10) and nested camel (F9) | **Must**: frontend reads `data.user`. |
+| `GET /scores?lat&lng[&hour]` | `dashboard/page.tsx:172` | `lat, lng` (strings, 6 dp) | `location_id, name, ward_name, distance_m, score, category, time_window, valid_until` | No | n/a | **Must**: new endpoint; nearest seeded location (D3). Public or auth-only (D4). |
+| `GET /scores?location_id&hour` | `location/[id]/page.tsx:277` | `location_id, hour` | the above plus `lat, lng, raw_score, advice, is_night, time_multiplier, factors{key: {normalised_value 0–1, weight, contribution}}` | No | n/a (frontend reads camel; OK after the interceptor) | **Should**: same handler as above. The page is only reachable from its own alternatives list (D8). |
+| `GET /maps/alternatives?lat&lng&radius_km&min_score` | `location/[id]/page.tsx:290` | as named | `alternatives[]{location_id, name, ward_name, score, category, distance_km}, count` | No (unmounted) | **No**: params are camel today | **Should**: rewrite with snake params. |
+| `POST /routes/suggest` | `routes/page.tsx:272` | `{origin, destination, mode}`; origin and destination are text or `"lat, lng"` | `origin, destination, routes[]{id, rank, avg_score, min_score, route_category, distance_km, duration_mins, mode, polyline, summary, waypoints[]{lat, lng, score, address}}` | No | n/a (OK after the interceptor) | **Must**: server-side Geocoding plus the Routes API, scored against the nearest locations; bounds check on both ends. |
+| `POST /sos` | `sos-store.ts:331` | `{trigger_source, lat, lng}` | `alert{id, status, trigger_source, triggered_at, lat, lng, contacts_notified[]{contact_id, contact_phone, channel, notified_at, delivered}, nearest_police_station{id, name, phone_primary, distance_m}}, is_existing` | No | Yes today (snake, read raw) | **Must**: needs migration 011 (D9); auth required; 201 for new, 200 for existing; SMS to `emergency_contacts` via `lib/sns.ts`. |
+| `POST /sos/:id/resolve` | `sos-store.ts:382` | — | `alert{…}` | No | Yes | **Must** (owner only). |
+| `POST /sos/:id/cancel` | `sos-store.ts:408` | `{cancelled_reason?}` | `alert{…}` | No | Yes | **Must** (owner only; status maps per D9). |
+| `GET /sos/:id` | `sos-store.ts:657` | — | `alert{…}, recent_pings[]{lat, lng, accuracy_meters, battery_level, recorded_at}` | No | Yes | **Skip**: its only caller, `rehydrateSosSession`, is never called. |
+| socket `sos:join/leave/ping` in; `sos:location_update/status_update/error` out | `sos-store.ts:442-590` | camel payloads (section 3, rows 18–24) | camel payloads | No | Yes (both camel) | **Must** for the live trail: attach socket.io to the server; read the `access_token` cookie in the handshake (D2); CORS from `env.CORS_ORIGINS`; `withCredentials: true` on the client. |
+| `POST /sos/:id/ping` (REST) | — | — | — | No | — | **Skip** (the socket replaces it). |
+| `GET /sos/active` | — | — | — | No | — | **Skip** (admin). |
+| `POST /reports` | `report/page.tsx:36` (not wired) | `{report_type, severity 1–5, lat, lng, description?, is_anonymous?, occurred_at?}` | `report{id, status, report_type, severity, lat, lng, created_at}` | No | n/a | **Must**: endpoint plus wiring the page; coordinates from `?lat&lng` or the user's position (D10). |
+| `GET /reports/recent` | — | — | — | No | — | **Skip** (the ticker is mock). **Should** only if the ticker is made real. |
+| `GET /users/me/contacts` (+ POST/PATCH/DELETE) | — | — | `contacts[]{id, contact_name, contact_phone, relationship, notify_on_sos, priority_order}, total` | No | — | **Skip** for the API. The SOS endpoint reads contacts server-side. Fix the dead `/profile#contacts` link instead. |
+| `GET /maps/emergency-services` | — | — | — | No (unmounted) | — | **Skip** (the nearest station comes inside the `POST /sos` response). |
+| `GET /maps/heatmap` | — | — | — | No (unmounted) | — | **Skip** (the page is a stub; `HeatmapLayer` is gone). |
+| `GET /maps/search`, `POST /maps/geocode` | — (search uses legacy Places client-side) | — | — | No (unmounted) | — | **Should**: the search page breaks on new GCP projects; server-side geocoding is needed for `/routes/suggest` anyway. |
+| `GET /health` | ops | — | `status, checks{postgres, redis}` | Yes | — | done |
+
+---
+
+## 8. Other defects found during the audit (no change made)
+
+1. **Open redirect**: `login/page.tsx:637,651,657` does `router.replace(decodeURIComponent(returnTo))` on an unchecked query value. It should only accept paths that start with a single `/`.
+2. `dashboard/page.tsx:176` uses `if (data?.score)`, so a real score of `0` is replaced by the mock.
+3. Seeded `safety_scores.valid_until` is set at reset time plus about one hour (all rows already expired at 08:06 UTC today). A handler that filters on `valid_until > now()` returns nothing; filter on `is_current` instead.
+4. Coverage: Hadapsar, Shivajinagar and Deccan have only **one** time window each; the other 7 locations have all 5 (38 rows in total).
+5. `stores/sos-store.ts:78` has the `SOCKET_URL` bug (F12).
+6. `app/api/auth/logout/route.ts` forwards the refresh cookie at Path `/api/auth`, which the backend never sets (it uses `/api/v1/auth`). In practice it always sends `refresh_token: null`; the direct `apiPost('/auth/logout')` is what actually revokes. `app/api/auth/callback/route.ts` is never called.
+
+---
+
+## Decisions I need from the owner
+
+- **D1 – Casing of nested domain objects.** The backend currently documents token fields as snake and domain objects as camel (`auth.controller.ts:24-31`), and the user profile is sent camel. My recommendation is all-snake on the wire plus the frontend interceptor (section 6). This changes the `user` object in `verify-otp`, `google` and `/users/me`. Confirm all-snake, or keep the mixed style and drop the interceptor idea.
+- **D2 – Socket auth.** Read the `access_token` cookie from `socket.handshake.headers.cookie` (recommended: same mechanism as REST, nothing exposed to JavaScript), or add an endpoint that returns a short-lived socket token to JavaScript.
+- **D3 – Score for an arbitrary point.** Options:
+  - (a) the nearest seeded location by `geom`, with a cutoff (e.g. 2 km), returning `distance_m`; outside the cutoff, 404 `NO_NEARBY_SCORE`;
+  - (b) inverse-distance blend of the nearest 3;
+  - (c) compute live with `algorithm/safetyScore.js`.
+
+  I recommend (a) for the demo. Also: one endpoint `GET /scores` handling both `lat,lng` and `location_id` (recommended, matches both pages), or keep the unmounted `/maps/score` name and change the dashboard.
+- **D4 – Public or authenticated reads.** With `NEXT_PUBLIC_REQUIRE_AUTH=false`, an anonymous dashboard user would hit 401 on `/scores` and be redirected (F6). Should scores, alternatives and routes be public (recommended), with auth only for `/users/*`, `/sos/*` and `POST /reports`?
+- **D5 – Next.js auth routes.** Remove `app/api/auth/callback` (unused) and `app/api/auth/logout` (redundant), and refresh directly against `B/auth/refresh`, where the refresh cookie path already matches (recommended)? Or create `app/api/auth/refresh` as a proxy, as the client comment intends? Note the proxy can't see the API's cookies once web and API are on different hosts.
+- **D6 – Socket payload casing.** Keep camelCase (recommended: both sides already agree, and no interceptor applies), or switch to snake for consistency with REST.
+- **D7 – New-user landing.** `/onboarding` doesn't exist. Send new users to `/dashboard` for the demo, or should an onboarding page (name entry → `PATCH /users/me`) be built?
+- **D8 – Location detail page.** Nothing links to `/location/:id` except itself. Should the dashboard bottom sheet link to it (it needs the `location_id` returned by D3), or is it out of the demo?
+- **D9 – SOS schema (migration 011).** `sos_alerts` needs:
+  - `trigger_source` (new enum `button, shake, voice_command, widget, auto_checkin_miss`);
+  - `last_lat`/`last_lng`, `nearest_police_station_id` (FK), `contacts_notified jsonb`, `cancelled_reason`, `resolved_by`;
+  - a new `sos_location_pings` table.
+
+  Status: add `cancelled` to `sos_status` (recommended), or map cancel → `false_alarm` and translate at the API. `resolving` is client-only, so drop it from the API types. Are these schema additions approved?
+- **D10 – Report location and time.** The table needs `lat`/`lng`. Where should they come from?
+  - (a) `?lat&lng` when coming from a location, else the user's GPS position (recommended);
+  - (b) geocode the free-text location server-side.
+
+  Also:
+  - Add a nullable `location_text` column, or drop the text field?
+  - `occurred_at`: default to now, or add a time picker?
+  - Anonymous reports: still require login (identity hidden from others via `is_anonymous`; recommended), or allow logged-out submissions (needs reCAPTCHA, which `env.ts` already has a slot for)?
+- **D11 – Factor payload.** The database stores contribution points per factor; the page wants `normalised_value` (0–1), `weight` and `contribution`. Derive `weight` from `FACTOR_WEIGHTS_DAY`/`_NIGHT` and `normalised_value = contribution / (weight × 100)` (recommended)? Also confirm the 10 factor key names in snake form: `harassment, assault, crime, trafficking, lighting, police_proximity, user_reports, transport, density, hospital_proximity`.
+- **D12 – Search page.** It uses legacy Places in the browser. Replace it with server-side `GET /maps/search` (database locations) plus `POST /maps/geocode` (Geocoding API) in the routes/maps task, or leave it out of the demo?
