@@ -96,7 +96,9 @@ export default function LocationAutocomplete({
   const isLoading   = search.status === 'searching';
 
   useEffect(() => {
-    setIsOpen(search.status !== 'idle' && value !== picked);
+    // Only while focused: text the parent sets (a resolved name, URL coords) must not pop the list open.
+    const focused = typeof document !== 'undefined' && document.activeElement === inputRef.current;
+    setIsOpen(search.status !== 'idle' && value !== picked && focused);
     setHighlightedIdx(-1);
   }, [search.status, search.query]); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -72,7 +72,7 @@ Every URL below is the full URL the browser sends.
 | 10 | `app/(auth)/dashboard/page.tsx:172` | GET | `B/scores?lat=18.520400&lng=73.856700` (`toFixed(6)` strings) | query `lat`, `lng` | `score` only (falls back to `mockScoreFromCoords` on any error, or if `score` is falsy) |
 | 11 | `app/(auth)/location/[id]/page.tsx:277` | GET | `B/scores?location_id=<uuid>&hour=9\|14\|18\|22` | query `location_id`, `hour` | `name`, `wardName`, `lat`, `lng`, `score`, `advice`, `timeWindow`, `isNight`, `timeMultiplier`, `validUntil`, `factors{key → {normalisedValue (0–1, multiplied by 100), weight, contribution}}`. All camel. |
 | 12 | `app/(auth)/location/[id]/page.tsx:290` | GET | `B/maps/alternatives?lat=&lng=&radiusKm=2&minScore=61` | query `lat`, `lng`, `radiusKm`, `minScore` (camel) | `alternatives[].{locationId, name, wardName, score, distanceKm}` |
-| 13 | `app/(auth)/routes/page.tsx:272` | POST | `B/routes/suggest` | body `{ origin: string, destination: string, mode: 'walking'\|'transit'\|'driving' }`. Origin is free text, pre-filled as `"18.52040, 73.85670"` from the user position; destination comes from `?destination=lat,lng` or is typed. | `routes[].{id, rank, avgScore, minScore, summary, distanceKm, durationMins}`; `origin`, `destination` (camel; `polyline`/`waypoints` are typed but never drawn) |
+| 13 | `app/(auth)/routes/page.tsx` → `lib/routes-api.ts` | POST | `B/routes/suggest` | **Changed in task 13 (see section 12).** Body `{ origin, destination, mode: 'walking'\|'two_wheeler'\|'driving' }`; a picked place is sent as `"lat,lng"`, typed text as-is. Was: `mode` included `transit`, origin pre-filled as free text. | `routes[]` with `polyline` as `[lat,lng][]`, `samples[]`, `tags`, `distanceM`/`durationS` (was: encoded `polyline` string, `distanceKm`, `durationMins`, `waypoints`, never drawn). Also `GET B/routes/modes`. |
 | 14 | `stores/sos-store.ts:331` | POST | `B/sos` | body `{ trigger_source: 'button', lat, lng }` (from `getCurrentPosition`) | `alert.{id, triggered_at, contacts_notified[]}` (declares `nearest_police_station_id`, never reads it). The `contacts_notified` items are typed camel (`contactId`, `contactPhone`, `channel`, `notifiedAt`, `delivered`). |
 | 15 | `stores/sos-store.ts:382` | POST | `B/sos/:id/resolve` | no body | nothing |
 | 16 | `stores/sos-store.ts:408` | POST | `B/sos/:id/cancel` | body `{ cancelled_reason }` | nothing |
@@ -114,7 +114,7 @@ Every URL below is the full URL the browser sends.
 | dashboard `GET /scores?lat&lng` | No | The unmounted `maps.routes.ts:91` has `GET /maps/score?lat&lng&hour`: **different path**. Scores are stored **per location** (10 seeded) and time window, not per coordinate, so "score at a clicked point" needs a nearest-location rule (Decision D3). |
 | location page `GET /scores?location_id&hour` | No | No backend handler takes `location_id`. Factor keys in the database are `factor_harassment, _assault, _crime, _trafficking, _lighting, _police_proximity, _user_reports, _transport, _density, _hospital_proximity`. They hold **contribution points** (e.g. Aundh `factor_harassment` = 18.80 ≈ weight 0.20 × 94), *not* the 0–1 normalised value the page multiplies by 100. Weights are in `algorithm/safetyScore.js:68-101` (now `apps/api/src/lib/safetyScore.ts`) (`FACTOR_WEIGHTS_DAY`/`_NIGHT`, keys `police`, `userReports`, `hospital`). There is no `advice` or `color` column; `category` is the enum `very_safe\|safe\|moderate_risk\|high_risk`. |
 | `GET /maps/alternatives` | No (in the unmounted `maps.routes.ts:103`) | Path matches the unmounted route. Its query params are camel `radiusKm`/`minScore`, which matches the page today but not the snake convention. |
-| `POST /routes/suggest` | No | No route file. `origin`/`destination` are **free text**, so the backend must geocode them (Geocoding API, server-side), bounds-check them, and call the Routes API. |
+| `POST /routes/suggest` | Yes (task 13) | Built with OpenStreetMap Valhalla (keyless) by default; the Google Routes API is behind `ROUTING_PROVIDER=google`. Free text goes through the `/maps/search` logic, not the Geocoding API. See section 12. |
 | `POST /reports` | No | The frontend doesn't call it (simulated). `user_reports` requires `lat`, `lng` and `occurred_at` (NOT NULL, no default), plus `report_type`. The form has **no coordinates and no time**, and the table has **no free-text location column**. The form's types (harassment, stalking, assault, theft, other) are all valid `report_type` values. `time_of_day` and `geom` are filled by the `trigger_report_pre_insert` trigger. |
 | `GET /reports/recent` | No | Not called anywhere. |
 | heatmap data | No (unmounted `maps.routes.ts:97` `/maps/heatmap`, returning GeoJSON for the removed `HeatmapLayer`) | Not called; the page is a stub. |
@@ -218,7 +218,7 @@ Request and response fields are given in **wire (snake)** form. "Casing OK?" com
 | `GET /scores?lat&lng[&hour]` | `dashboard/page.tsx:172` | `lat, lng` (strings, 6 dp) | `location_id, name, ward_name, distance_m, score, category, time_window, valid_until` | No | n/a | **Must**: new endpoint; nearest seeded location (D3). Public or auth-only (D4). |
 | `GET /scores?location_id&hour` | `location/[id]/page.tsx:277` | `location_id, hour` | the above plus `lat, lng, raw_score, advice, is_night, time_multiplier, factors{key: {normalised_value 0–1, weight, contribution}}` | No | n/a (frontend reads camel; OK after the interceptor) | **Should**: same handler as above. The page is only reachable from its own alternatives list (D8). |
 | `GET /maps/alternatives?lat&lng&radius_km&min_score` | `location/[id]/page.tsx:290` | as named | `alternatives[]{location_id, name, ward_name, score, category, distance_km}, count` | No (unmounted) | **No**: params are camel today | **Should**: rewrite with snake params. |
-| `POST /routes/suggest` | `routes/page.tsx:272` | `{origin, destination, mode}`; origin and destination are text or `"lat, lng"` | `origin, destination, routes[]{id, rank, avg_score, min_score, route_category, distance_km, duration_mins, mode, polyline, summary, waypoints[]{lat, lng, score, address}}` | No | n/a (OK after the interceptor) | **Must**: server-side Geocoding plus the Routes API, scored against the nearest locations; bounds check on both ends. |
+| `POST /routes/suggest` | `routes/page.tsx` | `{origin, destination, mode, hour?}`; origin/destination are `"lat,lng"` or place text | see section 12 | Yes | done | Built (section 12). The page's old shape (`transit`, encoded `polyline`, `distance_km`, `duration_mins`, `waypoints`) was replaced. |
 | `POST /sos` | `sos-store.ts:331` | `{trigger_source, lat, lng}` | `alert{id, status, trigger_source, triggered_at, lat, lng, contacts_notified[]{contact_id, contact_phone, channel, notified_at, delivered}, nearest_police_station{id, name, phone_primary, distance_m}}, is_existing` | No | Yes today (snake, read raw) | **Must**: needs migration 012 (D9; 011 was used by the reports task); auth required; 201 for new, 200 for existing; SMS to `emergency_contacts` via `lib/sns.ts`. |
 | `POST /sos/:id/resolve` | `sos-store.ts:382` | — | `alert{…}` | No | Yes | **Must** (owner only). |
 | `POST /sos/:id/cancel` | `sos-store.ts:408` | `{cancelled_reason?}` | `alert{…}` | No | Yes | **Must** (owner only; status maps per D9). |
@@ -448,3 +448,49 @@ All REST routes require a session (`authenticate`); bodies and responses are sna
 The web client re-joins the room on every (re)connect (backoff 1 s → 10 s); after a rejected handshake it refreshes the session through api-client and retries. Pings go over the socket when connected, else over REST.
 
 Smoke test: `node scripts/sos-smoke.js` (OTP from the API terminal; see the file header).
+
+## 12. Safe-route suggestions as built (2026-12-23)
+
+Public (D4), rate-limited to 20 requests/min per IP. snake_case on the wire.
+
+### `GET /routes/modes`
+`{provider: "osm"|"google", modes: ["walking","two_wheeler","driving"]}`. The page only offers these modes. Transit isn't supported: Valhalla's public server has no transit data for Pune (it returns error 170).
+
+### `POST /routes/suggest`
+Body (strict): `{origin, destination, mode = "walking", hour?}`
+- `origin` and `destination` are 2–200 chars, either `"lat,lng"` or place text. Text resolves through the `/maps/search` logic (seeded locations first, then Photon); the first result wins.
+- `hour` is 0–23 and defaults to the current IST hour.
+
+Errors (envelope `{success:false, error:{code, message, fields?, correlationId}}`):
+
+| Status | Code | When |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | bad body, unknown mode, malformed coordinates |
+| 400 | `OUT_OF_BOUNDS` | an end is outside Pune (lat 18.43–18.63, lng 73.73–73.99); `fields` names it |
+| 400 | `PLACE_NOT_FOUND` | text matched nothing inside Pune |
+| 400 | `SAME_PLACE` | the two ends are under 50 m apart |
+| 422 | `NO_ROUTE` | the provider has no route for this mode |
+| 429 | `RATE_LIMITED` | over 20 requests/min per IP |
+| 502 | `ROUTING_PROVIDER_ERROR` | the provider refused (e.g. Google: billing or API not enabled, or the key is missing or restricted; the message names what is missing) |
+| 503 | `ROUTING_UNAVAILABLE` | the provider is unreachable, timed out (8 s) or returned 5xx |
+| 503 | `GEOCODER_UNAVAILABLE` | place search is down and the text couldn't be resolved |
+
+Response `data`:
+- `origin` and `destination` are `{query, name, lat, lng, source: "coordinates"|"safepune"|"photon"|"nominatim"}`.
+- Also returned: `mode`, `hour`, `provider`, `computed_at`, and `timing_ms {resolve, routing, scoring, total, samples_scored}`.
+- `routes[]` holds up to 3 routes, sorted by `avg_score` desc then duration; `rank` 1 is first. Each route has:
+  - `id`, `rank`, `mode`, `variant` (true when built by routing via a point offset 400 m from the straight line, used when the provider returns fewer than 2 routes), `tags` (`safest` = highest avg, `fastest` = lowest duration, `balanced` = among the others, the best combined score+time rank that is at least as safe as the fastest and no slower than the safest).
+  - `distance_m`, `duration_s`, `avg_score`, `min_score`, and `level`/`label`/`color` (same scale as `GET /scores`).
+  - `summary`, e.g. "Passes 2 police stations and 1 hospital within 300 m; weakest stretch near FC Road (score 59)."
+  - `police_nearby`, `hospitals_nearby` (counts within 300 m), and `weakest {lat, lng, score, name|null}`.
+  - `polyline` as `[[lat, lng], …]`, simplified to ≤ 200 points.
+  - `samples[] {lat, lng, score, color, polyline_index}`: the stretch from `polyline_index` to the next sample's index is coloured `color`.
+
+How it works:
+
+1. **Sampling.** A point every 250 m, capped at 40 per route (wider spacing for long routes). Samples are de-duplicated at 3 decimals.
+2. **Scoring.** Samples are scored with the same live scorer as `GET /scores`, with concurrency 8 and its 5-minute Redis cache. This is not one SQL batch.
+3. **Caching.** Results are cached in Redis for 10 minutes under `routes:v1:{provider}:{mode}:{o_lat3,o_lng3}:{d_lat3,d_lng3}:h{hour}`. The `X-Cache` and `X-Response-Time-Ms` headers are set.
+4. **Providers.** `ROUTING_PROVIDER`:
+   - `osm` (default): `VALHALLA_URL`, public `valhalla1.openstreetmap.de`. Costing: pedestrian, motor_scooter or auto. Calls use `alternates: 2`, the `GEOCODER_USER_AGENT` User-Agent and an 8 s timeout, and start at least 1 s apart per API process. Failed calls are not retried.
+   - `google`: Routes API `computeRoutes`, using `GOOGLE_ROUTES_URL`, `GOOGLE_MAPS_SERVER_KEY` and a field mask, with `computeAlternativeRoutes`.

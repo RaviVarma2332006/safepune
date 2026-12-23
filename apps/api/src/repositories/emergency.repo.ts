@@ -89,7 +89,39 @@ async function nearestHospital(lat: number, lng: number): Promise<HospitalRow | 
   return (await findHospitals(lat, lng, null, 1))[0] ?? null;
 }
 
+/**
+ * Police stations and hospitals within `radiusM` of a path (a LineString
+ * built from parallel lat/lng arrays). Geography distance, GIST prefilter.
+ */
+async function countNearPath(
+  lats: readonly number[], lngs: readonly number[], radiusM: number,
+): Promise<{ police: Array<{ name: string; distance_m: number }>; hospitals: Array<{ name: string; distance_m: number }> }> {
+  if (lats.length < 2) return { police: [], hospitals: [] };
+  const { rows } = await db.query<{ kind: 'police' | 'hospital'; name: string; distance_m: number }>(
+    `WITH line AS (
+       SELECT ST_SetSRID(ST_MakeLine(ARRAY(
+                SELECT ST_MakePoint(t.lng, t.lat)
+                  FROM unnest($1::float8[], $2::float8[]) WITH ORDINALITY AS t(lat, lng, ord)
+                 ORDER BY t.ord)), 4326) AS g
+     )
+     SELECT 'police'::text AS kind, p.name, ROUND(ST_Distance(p.geom::geography, line.g::geography))::int AS distance_m
+       FROM police_stations p, line
+      WHERE ST_DWithin(p.geom::geography, line.g::geography, $3)
+     UNION ALL
+     SELECT 'hospital', h.name, ROUND(ST_Distance(h.geom::geography, line.g::geography))::int
+       FROM hospitals h, line
+      WHERE ST_DWithin(h.geom::geography, line.g::geography, $3)
+     ORDER BY distance_m`,
+    [lats, lngs, radiusM],
+  );
+  return {
+    police:    rows.filter((r) => r.kind === 'police').map(({ name, distance_m }) => ({ name, distance_m })),
+    hospitals: rows.filter((r) => r.kind === 'hospital').map(({ name, distance_m }) => ({ name, distance_m })),
+  };
+}
+
 export const emergencyRepository = {
+  countNearPath,
   findPoliceStations,
   findHospitals,
   nearestPoliceStation,

@@ -133,6 +133,23 @@ const envSchema = z.object({
     .url()
     .default('https://nominatim.openstreetmap.org'),
 
+  // ── Routing (POST /routes/suggest) ───────────────────────────────────────
+  // osm    = public Valhalla server (keyless; walking, two-wheeler, driving)
+  // google = Routes API computeRoutes with GOOGLE_MAPS_SERVER_KEY (needs billing)
+  ROUTING_PROVIDER: z
+    .enum(['osm', 'google'])
+    .default('osm'),
+
+  VALHALLA_URL: z
+    .string()
+    .url()
+    .default('https://valhalla1.openstreetmap.de'),
+
+  GOOGLE_ROUTES_URL: z
+    .string()
+    .url()
+    .default('https://routes.googleapis.com'),
+
   // ── AWS ───────────────────────────────────────────────────────────────────
   AWS_REGION: z
     .string()

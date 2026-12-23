@@ -173,13 +173,13 @@ function toScoreLocation(row: LocationRow, distanceM: number): ScoreLocation {
   return { id: row.id, name: row.name, ward_name: row.ward_name, lat: row.lat, lng: row.lng, distance_m: distanceM };
 }
 
-function categoryFields(score: number) {
+export function categoryFields(score: number) {
   const cat = categorise(score);
   return { level: LEVEL_BY_LABEL[cat.label], label: cat.label, color: cat.color, advice: cat.advice };
 }
 
 /** Run fn over items with at most `limit` in flight. Keeps input order. */
-async function mapLimited<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapLimited<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {

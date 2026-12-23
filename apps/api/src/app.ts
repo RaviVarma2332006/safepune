@@ -44,6 +44,7 @@ import reportsRoutes from '@/routes/reports.routes';
 import mapsRoutes   from '@/routes/maps.routes';
 import scoresRoutes from '@/routes/scores.routes';
 import sosRoutes    from '@/routes/sos.routes';
+import routesRoutes from '@/routes/routes.routes';
 
 export function createApp(): Application {
   const app = express();
@@ -176,6 +177,7 @@ export function createApp(): Application {
   app.use('/api/v1/maps',    mapsRoutes);    // public reads (D4)
   app.use('/api/v1/scores',  scoresRoutes);  // public reads (D4)
   app.use('/api/v1/reports', reportsRoutes);
+  app.use('/api/v1/routes',  routesRoutes);  // public reads (D4)
   app.use('/api/v1/sos',     sosRoutes);     // authenticated; live updates via socket.io (lib/socket.ts)
 
   // ── 10. 404 handler ─────────────────────────────────────────────────────
