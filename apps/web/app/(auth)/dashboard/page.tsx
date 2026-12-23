@@ -17,6 +17,7 @@ import React, {
   useRef,
   useCallback,
   type ReactNode,
+  Suspense,
 } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery }  from '@tanstack/react-query';
@@ -647,7 +648,7 @@ function LiveTicker() {
 // SECTION 10 — DASHBOARD PAGE
 // ─────────────────────────────────────────────────────────────────────────────
 
-export default function DashboardPage() {
+function DashboardPageContent() {
   const router      = useRouter();
   const sosIsActive = useSosIsActive();
 
@@ -756,5 +757,14 @@ export default function DashboardPage() {
         </div>
       </div>
     </>
+  );
+}
+
+// useSearchParams() in DashboardPageContent requires a Suspense boundary for static prerendering (Next.js 14).
+export default function DashboardPage() {
+  return (
+    <Suspense fallback={null}>
+      <DashboardPageContent />
+    </Suspense>
   );
 }

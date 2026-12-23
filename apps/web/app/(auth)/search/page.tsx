@@ -18,6 +18,7 @@ import {
   useCallback,
   type KeyboardEvent,
   type ChangeEvent,
+  Suspense,
 } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
@@ -148,7 +149,7 @@ function ScoreBadge({ score }: { score: number }) {
 // SEARCH PAGE
 // ─────────────────────────────────────────────────────────────────────────────
 
-export default function SearchPage() {
+function SearchPageContent() {
   const router       = useRouter();
   const searchParams = useSearchParams();
   const initialQuery = searchParams.get('q') ?? '';
@@ -644,5 +645,14 @@ export default function SearchPage() {
         )}
       </div>
     </div>
+  );
+}
+
+// useSearchParams() in SearchPageContent requires a Suspense boundary for static prerendering (Next.js 14).
+export default function SearchPage() {
+  return (
+    <Suspense fallback={null}>
+      <SearchPageContent />
+    </Suspense>
   );
 }

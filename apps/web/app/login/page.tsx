@@ -49,6 +49,7 @@ import React, {
   type KeyboardEvent,
   type ClipboardEvent,
   type ChangeEvent,
+  Suspense,
 } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
@@ -59,6 +60,7 @@ import {
 } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/auth-store';
 import type { AuthUser } from '@/stores/auth-store';
+import type { RequestOtpWireResponse } from '@/types/api.types';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — CONSTANTS
@@ -191,7 +193,7 @@ function PhoneStep({ onSuccess }: PhoneStepProps) {
 
     setLoading(true);
     try {
-      await apiPost('/auth/request-otp', { phone: `+91${cleaned}` });
+      await apiPost<RequestOtpWireResponse>('/auth/request-otp', { phone: `+91${cleaned}` });
       onSuccess(`+91${cleaned}`);
     } catch (err) {
       if (isApiError(err, 'RATE_LIMITED')) {
@@ -404,7 +406,7 @@ function OtpStep({ phone, onSuccess, onChangePhone }: OtpStepProps) {
     setDigits(Array(OTP_LENGTH).fill(''));
     autoSubmitRef.current = false;
     try {
-      await apiPost('/auth/request-otp', { phone });
+      await apiPost<RequestOtpWireResponse>('/auth/request-otp', { phone });
       setCooldown(RESEND_COOLDOWN_S);
       inputRefs.current[0]?.focus();
     } catch (err) {
@@ -618,7 +620,7 @@ function GoogleButton({ onSuccess, onError }: GoogleButtonProps) {
 // SECTION 7 — PAGE
 // ─────────────────────────────────────────────────────────────────────────────
 
-export default function LoginPage() {
+function LoginPageContent() {
   const router       = useRouter();
   const searchParams = useSearchParams();
   const setSession   = useAuthStore((s) => s.setSession);
@@ -796,5 +798,14 @@ export default function LoginPage() {
         </div>
       </main>
     </div>
+  );
+}
+
+// useSearchParams() in LoginPageContent requires a Suspense boundary for static prerendering (Next.js 14).
+export default function LoginPage() {
+  return (
+    <Suspense fallback={null}>
+      <LoginPageContent />
+    </Suspense>
   );
 }

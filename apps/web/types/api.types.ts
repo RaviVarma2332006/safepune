@@ -72,6 +72,18 @@ export type ApiResponse<T = unknown> = ApiSuccessResponse<T> | ApiErrorResponse;
 // SECTION 2 — AUTH
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * POST /api/v1/auth/request-otp — `data` exactly as auth.controller.ts sends it.
+ * api-client does no key conversion, so this is snake_case (unlike RequestOtpResponse).
+ */
+export interface RequestOtpWireResponse {
+  message:     string;
+  /** Seconds until the OTP expires */
+  expires_in:  number;
+  /** Seconds before another OTP may be requested */
+  retry_after: number;
+}
+
 /** POST /api/v1/auth/request-otp — response */
 export interface RequestOtpResponse {
   message:     string;
@@ -629,6 +641,31 @@ export interface ActiveSosAlertsResponse {
 /** POST /api/v1/sos/:id/cancel — request body */
 export interface CancelSosRequest {
   cancelledReason?: string;
+}
+
+/**
+ * POST /api/v1/sos/:id/resolve and /cancel — `data` exactly as sos.controller.ts
+ * formatAlert() sends it (snake_case; api-client does no key conversion).
+ * contacts_notified is omitted until sos.repo defines its shape.
+ */
+export interface SosAlertWireResponse {
+  alert: {
+    id:                        string;
+    user_id:                   string;
+    status:                    SosStatus;
+    trigger_source:            SosTriggerSource;
+    initial_lat:               number;
+    initial_lng:               number;
+    last_lat:                  number;
+    last_lng:                  number;
+    nearest_police_station_id: string | null;
+    triggered_at:              string;
+    resolved_at:               string | null;
+    resolved_by:               string | null;
+    cancelled_reason:          string | null;
+    created_at:                string;
+    updated_at:                string;
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

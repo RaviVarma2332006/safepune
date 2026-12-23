@@ -39,7 +39,7 @@
 
 import * as jsonwebtoken from 'jsonwebtoken';
 import crypto from 'crypto';
-import { env } from '@/lib/env';
+import { env, JwtDuration } from '@/lib/env';
 import { JwtPayload, UserRole } from '@/types/user.types';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -165,7 +165,7 @@ function signToken(
   sub: string,
   role: UserRole,
   type: 'access' | 'refresh',
-  expiresIn: string,
+  expiresIn: JwtDuration,
 ): string {
   return jsonwebtoken.sign(
     { role, type },

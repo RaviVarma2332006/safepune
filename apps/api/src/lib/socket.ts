@@ -183,7 +183,7 @@ interface SocketData {
 }
 
 /** Fully-typed Socket.io server type used throughout this module. */
-type TypedSocketServer = SocketIOServer
+type TypedSocketServer = SocketIOServer<
   ClientToServerEvents,
   ServerToClientEvents,
   InterServerEvents,
@@ -191,7 +191,7 @@ type TypedSocketServer = SocketIOServer
 >;
 
 /** Fully-typed individual socket type. */
-type TypedSocket = Socket
+type TypedSocket = Socket<
   ClientToServerEvents,
   ServerToClientEvents,
   InterServerEvents,
@@ -255,7 +255,7 @@ function isInPune(lat: number, lng: number): boolean {
 }
 
 /** Build a typed ack error response. */
-function ackError(code: SosSocketErrorCode, message: string): SocketAck {
+function ackError<T = undefined>(code: SosSocketErrorCode, message: string): SocketAck<T> {
   return { ok: false, error: { code, message } };
 }
 
@@ -533,7 +533,7 @@ export async function initSocketServer(httpServer: HttpServer): Promise<TypedSoc
     return io;
   }
 
-  io = new SocketIOServer
+  io = new SocketIOServer<
     ClientToServerEvents,
     ServerToClientEvents,
     InterServerEvents,

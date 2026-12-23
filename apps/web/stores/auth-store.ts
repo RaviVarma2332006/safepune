@@ -51,6 +51,7 @@
 
 import { create } from 'zustand';
 import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
+import type { LogoutResponse } from '@/types/api.types';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — TYPES
@@ -334,7 +335,7 @@ export const useAuthStore = create<AuthStore>()(
 
           // 1. Tell the server to revoke the refresh token.
           //    The server also clears the httpOnly cookies on this response.
-          await apiPost('/auth/logout', { all_devices: allDevices });
+          await apiPost<LogoutResponse>('/auth/logout', { all_devices: allDevices });
         } catch {
           // If the API call fails (network error, already logged out on server),
           // we still proceed with the client-side cleanup — a broken server

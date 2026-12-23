@@ -57,6 +57,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { io, Socket } from 'socket.io-client';
+import type { SosAlertWireResponse } from '@/types/api.types';
 
 interface BatteryManager {
   readonly level: number;
@@ -378,7 +379,7 @@ export const useSosStore = create<SosStore>()(
 
         try {
           const { apiPost } = await import('@/lib/api-client');
-          await apiPost(`/sos/${activeAlertId}/resolve`);
+          await apiPost<SosAlertWireResponse>(`/sos/${activeAlertId}/resolve`);
 
           set({
             triggerStatus: 'resolved',
@@ -404,7 +405,7 @@ export const useSosStore = create<SosStore>()(
 
         try {
           const { apiPost } = await import('@/lib/api-client');
-          await apiPost(`/sos/${activeAlertId}/cancel`, {
+          await apiPost<SosAlertWireResponse>(`/sos/${activeAlertId}/cancel`, {
             cancelled_reason: reason ?? 'Cancelled by user',
           });
 

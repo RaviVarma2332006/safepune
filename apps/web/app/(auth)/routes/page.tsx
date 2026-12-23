@@ -13,7 +13,7 @@
 
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { apiPost, getApiErrorMessage } from '@/lib/api-client';
@@ -235,7 +235,7 @@ function RouteCard({ route, selected, onSelect }: RouteCardProps) {
 // SECTION 5 — ROUTE PAGE
 // ─────────────────────────────────────────────────────────────────────────────
 
-export default function RoutesPage() {
+function RoutesPageContent() {
   const router       = useRouter();
   const searchParams = useSearchParams();
   const userPosition = useUserPosition();
@@ -531,5 +531,14 @@ export default function RoutesPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+// useSearchParams() in RoutesPageContent requires a Suspense boundary for static prerendering (Next.js 14).
+export default function RoutesPage() {
+  return (
+    <Suspense fallback={null}>
+      <RoutesPageContent />
+    </Suspense>
   );
 }

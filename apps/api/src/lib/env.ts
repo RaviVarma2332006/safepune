@@ -18,6 +18,24 @@
  */
 
 import { z } from 'zod';
+import type { SignOptions } from 'jsonwebtoken';
+
+/** Duration string type jsonwebtoken accepts for `expiresIn` (ms format, e.g. '15m'). */
+export type JwtDuration = Exclude<NonNullable<SignOptions['expiresIn']>, number>;
+
+/**
+ * JWT lifetime: digits plus a required unit (s|m|h|d), e.g. '15m', '7d'.
+ * The unit is mandatory because jsonwebtoken reads a bare number string as
+ * milliseconds while jwt.ts parseDurationToSeconds() reads it as seconds.
+ * The regex guarantees the value is a valid ms StringValue, which is what
+ * makes the narrowing cast below safe.
+ */
+const jwtDuration = (fallback: string) =>
+  z
+    .string()
+    .regex(/^\d+[smhd]$/, { message: 'must be a number plus unit s|m|h|d, e.g. 15m or 7d' })
+    .default(fallback)
+    .transform((v) => v as JwtDuration);
 
 // ── Schema definition ─────────────────────────────────────────────────────────
 const envSchema = z.object({
@@ -84,13 +102,9 @@ const envSchema = z.object({
     .string()
     .min(32, { message: 'JWT_SECRET must be at least 32 characters' }),
 
-  JWT_ACCESS_EXPIRES_IN: z
-    .string()
-    .default('15m'),
+  JWT_ACCESS_EXPIRES_IN: jwtDuration('15m'),
 
-  JWT_REFRESH_EXPIRES_IN: z
-    .string()
-    .default('7d'),
+  JWT_REFRESH_EXPIRES_IN: jwtDuration('7d'),
 
   // ── Google Maps ───────────────────────────────────────────────────────────
   // Server-side key: restricted to your server IP, never exposed to browser.
