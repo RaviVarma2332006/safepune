@@ -50,18 +50,6 @@ const indianPhoneSchema = z
   );
 
 /**
- * Email address — validated for format only. Storage is handled as SHA-256 hash.
- * Max 320 chars (RFC 5321 limit).
- */
-const emailSchema = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .email('Must be a valid email address')
-  .max(320, 'Email must be 320 characters or fewer')
-  .optional();
-
-/**
  * Display name — allows Marathi/Hindi Unicode characters, spaces, hyphens.
  * Rejects HTML, script tags, and SQL injection attempts via length limits and regex.
  */
@@ -108,31 +96,6 @@ const relationshipSchema = z
   .nativeEnum(ContactRelationship, {
     errorMap: () => ({ message: `Relationship must be one of: ${Object.values(ContactRelationship).join(', ')}` }),
   })
-  .optional()
-  .nullable();
-
-/**
- * Contact priority order — integer between 1 and 5.
- */
-const priorityOrderSchema = z
-  .number()
-  .int('Priority order must be a whole number')
-  .min(1, 'Priority order must be at least 1')
-  .max(5, 'Priority order cannot exceed 5 — maximum 5 contacts allowed')
-  .optional()
-  .default(1);
-
-/**
- * S3 URL for profile photos.
- * Must point to the SafePune media bucket — prevents arbitrary URL injection.
- */
-const profilePhotoUrlSchema = z
-  .string()
-  .url('Profile photo URL must be a valid URL')
-  .regex(
-    /^https:\/\/safepune-media[\w-]*\.s3\./,
-    'Profile photo must be hosted on SafePune S3 storage'
-  )
   .optional()
   .nullable();
 
@@ -196,24 +159,33 @@ export const CreateUserSchema = z.object({
   preferred_language: languageSchema,
 }).strict();
 
+/** A field the client may not change through this endpoint. */
+const immutable = (what: string) =>
+  z.unknown().refine((v) => v === undefined, { message: `${what} cannot be changed here` });
+
 /**
  * PATCH /api/v1/users/me
- * Body: (any subset of updatable fields)
+ * Body: any subset of { full_name, preferred_language, email }.
+ * email: a string sets it (stored only as a SHA-256 hash), null clears it.
+ * role and phone are rejected with a per-field message; other keys are
+ * rejected by .strict().
  */
 export const UpdateUserSchema = z
   .object({
     full_name:          fullNameSchema.optional(),
-    email:              emailSchema,
-    preferred_language: languageSchema.optional(),
-    profile_photo_url:  profilePhotoUrlSchema,
-    fcm_token:          z.string().max(512).optional().nullable(),
+    preferred_language: z.nativeEnum(PreferredLanguage, {
+      errorMap: () => ({ message: `preferred_language must be one of: ${Object.values(PreferredLanguage).join(', ')}` }),
+    }).optional(),
+    email:              z.string().trim().toLowerCase().email('Must be a valid email address').max(320).nullable().optional(),
+    role:               immutable('role').optional(),
+    phone:              immutable('phone').optional(),
   })
   .strict()
   .refine(
-    // Require at least one field to be present — empty PATCH is a no-op
-    (data) => Object.values(data).some((v) => v !== undefined),
-    { message: 'At least one field must be provided for update' }
+    (data) => data.full_name !== undefined || data.preferred_language !== undefined || data.email !== undefined,
+    { message: 'Give at least one of full_name, preferred_language, email' },
   );
+export type UpdateUserBody = z.infer<typeof UpdateUserSchema>;
 
 /**
  * DELETE /api/v1/users/me
@@ -231,55 +203,46 @@ export const DeleteAccountSchema = z.object({
 
 
 // ── Emergency contact schemas ─────────────────────────────────────────────────
+// priority_order is managed by the server (1 = primary, notified first);
+// clients set is_primary instead.
+
+const contactNameSchema = z
+  .string()
+  .trim()
+  .min(2,   'Contact name must be at least 2 characters')
+  .max(100, 'Contact name must be 100 characters or fewer');
 
 /**
  * POST /api/v1/users/me/contacts
- * Body: contact details
  */
 export const CreateContactSchema = z.object({
-  contact_name:           z
-    .string()
-    .trim()
-    .min(2,   'Contact name must be at least 2 characters')
-    .max(100, 'Contact name must be 100 characters or fewer'),
-
-  contact_phone:          indianPhoneSchema,
-
-  relationship:           relationshipSchema,
-
-  notify_on_sos:          z.boolean().optional().default(true),
-
-  notify_on_checkin_miss: z.boolean().optional().default(false),
-
-  priority_order:         priorityOrderSchema,
+  contact_name:  contactNameSchema,
+  contact_phone: indianPhoneSchema,
+  relationship:  relationshipSchema,
+  notify_on_sos: z.boolean().optional().default(true),
+  is_primary:    z.boolean().optional().default(false),
 }).strict();
+export type CreateContactBody = z.infer<typeof CreateContactSchema>;
 
 /**
  * PATCH /api/v1/users/me/contacts/:id
- * Body: (any subset of updatable contact fields)
+ * is_primary: true makes this the primary contact (the old one is demoted);
+ * false on the primary leaves the user without one.
  */
 export const UpdateContactSchema = z
   .object({
-    contact_name:           z
-      .string()
-      .trim()
-      .min(2)
-      .max(100)
-      .optional(),
-
-    relationship:           relationshipSchema,
-
-    notify_on_sos:          z.boolean().optional(),
-
-    notify_on_checkin_miss: z.boolean().optional(),
-
-    priority_order:         priorityOrderSchema.optional(),
+    contact_name:  contactNameSchema.optional(),
+    contact_phone: indianPhoneSchema.optional(),
+    relationship:  relationshipSchema,
+    notify_on_sos: z.boolean().optional(),
+    is_primary:    z.boolean().optional(),
   })
   .strict()
   .refine(
     (data) => Object.values(data).some((v) => v !== undefined),
-    { message: 'At least one field must be provided' }
+    { message: 'At least one field must be provided' },
   );
+export type UpdateContactBody = z.infer<typeof UpdateContactSchema>;
 
 
 // ── Query parameter schemas ───────────────────────────────────────────────────

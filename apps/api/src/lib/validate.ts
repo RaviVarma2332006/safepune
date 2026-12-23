@@ -8,19 +8,20 @@
 import { ZodError, ZodTypeAny, z } from 'zod';
 import { badRequest } from '@/lib/errors';
 
-export function zodFields(error: ZodError): Record<string, string> {
+export function zodFields(error: ZodError, root = '(query)'): Record<string, string> {
   const fields: Record<string, string> = {};
   for (const issue of error.issues) {
-    const path = issue.path.length > 0 ? issue.path.join('.') : '(query)';
+    const path = issue.path.length > 0 ? issue.path.join('.') : root;
     fields[path] ??= issue.message;
   }
   return fields;
 }
 
-export function parseOrThrow<S extends ZodTypeAny>(schema: S, value: unknown): z.output<S> {
+/** `root` names issues about the whole value (unknown keys, cross-field rules): '(query)' or '(body)'. */
+export function parseOrThrow<S extends ZodTypeAny>(schema: S, value: unknown, root = '(query)'): z.output<S> {
   const result = schema.safeParse(value);
   if (!result.success) {
-    throw badRequest('VALIDATION_ERROR', 'Request validation failed', zodFields(result.error));
+    throw badRequest('VALIDATION_ERROR', 'Request validation failed', zodFields(result.error, root));
   }
   return result.data;
 }

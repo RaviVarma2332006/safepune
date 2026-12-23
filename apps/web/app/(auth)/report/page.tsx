@@ -1,15 +1,31 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
+/**
+ * SafePune — Report an incident
+ * FILE: apps/web/app/(auth)/report/page.tsx
+ *
+ *   - Location: ?lat&lng[&locationName] from the map, "Use my current
+ *     location" (GPS), or the server search (GET /maps/search). The chosen
+ *     place name is shown; GPS / URL points are named via GET /maps/reverse.
+ *   - POST /reports with type, severity, description, occurred_at (defaults to
+ *     now, never in the future), location_text and the anonymous flag.
+ *   - Logged out is fine while filling in: the submit's 401 makes the
+ *     api-client send the user to /login?returnTo=/report. The form is kept
+ *     in sessionStorage so it is still filled in when they come back.
+ *   - API validation messages (`error.fields`) are shown next to each field.
+ */
 
-const INCIDENT_TYPES = [
-  { id: 'harassment', label: 'Harassment',   emoji: '⚠️' },
-  { id: 'stalking',   label: 'Stalking',     emoji: '👁️' },
-  { id: 'assault',    label: 'Assault',      emoji: '🚨' },
-  { id: 'theft',      label: 'Theft',        emoji: '💼' },
-  { id: 'other',      label: 'Other',        emoji: '📋' },
-];
+import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import axios from 'axios';
+
+import { useHideMapControls } from '@/hooks/useHideMapControls';
+import { usePlaceSearch, SEARCH_MIN_CHARS } from '@/hooks/usePlaceSearch';
+import { getApiErrorMessage, getApiFieldErrors, isApiError } from '@/lib/api-client';
+import { describeMapsError, reverseGeocode, type PlaceResult } from '@/lib/maps-api';
+import { createReport, REPORT_TYPES, type ReportType } from '@/lib/reports-api';
+import { useAuthStore } from '@/stores/auth-store';
 
 const SEVERITY_LABELS: Record<number, string> = {
   1: 'Minor',
@@ -19,30 +35,336 @@ const SEVERITY_LABELS: Record<number, string> = {
   5: 'Critical',
 };
 
-export default function ReportPage() {
-  const router           = useRouter();
-  const [type,      setType]      = useState('');
+const DESC_MAX = 2000;
+const DRAFT_KEY = 'safepune_report_draft_v1';
+const PUNE = { minLat: 18.43, maxLat: 18.63, minLng: 73.73, maxLng: 73.99 };
+const inPune = (lat: number, lng: number) =>
+  lat >= PUNE.minLat && lat <= PUNE.maxLat && lng >= PUNE.minLng && lng <= PUNE.maxLng;
+
+interface ChosenPlace {
+  lat:    number;
+  lng:    number;
+  name:   string | null;
+  source: 'map' | 'gps' | 'search';
+}
+
+interface Draft {
+  type:      ReportType | '';
+  severity:  number;
+  desc:      string;
+  when:      string;
+  anonymous: boolean;
+  place:     ChosenPlace | null;
+}
+
+/** yyyy-MM-ddTHH:mm in local time, for <input type="datetime-local">. */
+function toLocalInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function readDraft(): Draft | null {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    return raw ? (JSON.parse(raw) as Draft) : null;
+  } catch {
+    return null;
+  }
+}
+
+const fieldClass = `w-full h-11 rounded-xl bg-[#161B25] border border-white/10
+  px-4 text-sm text-gray-100 placeholder:text-gray-600 outline-none
+  focus:border-violet-500/60 focus:ring-1 focus:ring-violet-500/30 transition-all`;
+
+function FieldError({ msg, id }: { msg?: string; id?: string }) {
+  if (!msg) return null;
+  return <p id={id} className="text-xs text-red-400 mt-1.5" role="alert">{msg}</p>;
+}
+
+function Spinner({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg className={`${className} animate-spin`} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3"
+        strokeDasharray="31.4" strokeDashoffset="10" strokeLinecap="round"/>
+    </svg>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Location picker
+// ─────────────────────────────────────────────────────────────────────────────
+
+function LocationPicker({
+  place,
+  onChange,
+  error,
+}: {
+  place:    ChosenPlace | null;
+  onChange: (p: ChosenPlace | null) => void;
+  error?:   string;
+}) {
+  const [query, setQuery]       = useState('');
+  const [open, setOpen]         = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const search = usePlaceSearch(open ? query : '');
+
+  const useGps = () => {
+    setGpsError(null);
+    if (!('geolocation' in navigator)) {
+      setGpsError('Location is not available in this browser.');
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const { latitude: lat, longitude: lng } = pos.coords;
+        if (!inPune(lat, lng)) {
+          setLocating(false);
+          setGpsError('Your current location is outside Pune. Search for the place instead.');
+          return;
+        }
+        onChange({ lat, lng, name: null, source: 'gps' });
+        setLocating(false);
+      },
+      (err) => {
+        setLocating(false);
+        setGpsError(err.code === err.PERMISSION_DENIED
+          ? 'Location permission was denied. Search for the place instead.'
+          : 'Could not get your location. Search for the place instead.');
+      },
+      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 30_000 },
+    );
+  };
+
+  const pick = (r: PlaceResult) => {
+    onChange({ lat: r.lat, lng: r.lng, name: r.name, source: 'search' });
+    setQuery('');
+    setOpen(false);
+  };
+
+  const showList = open && query.trim().length >= SEARCH_MIN_CHARS;
+
+  return (
+    <div>
+      <label htmlFor="place-search" className="block text-xs font-medium text-gray-500 uppercase tracking-widest mb-2">
+        Location <span className="text-red-500">*</span>
+      </label>
+
+      {place && (
+        <div className="flex items-start gap-3 p-3 mb-2 rounded-xl bg-violet-600/10 border border-violet-500/30">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#B5A8FF" strokeWidth="2" strokeLinecap="round"
+            strokeLinejoin="round" className="w-4 h-4 mt-0.5 flex-shrink-0" aria-hidden="true">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/>
+          </svg>
+          <div className="flex-1 min-w-0">
+            <p className="text-sm text-gray-100 truncate" data-testid="chosen-place">
+              {place.name ?? 'Finding the place name…'}
+            </p>
+            <p className="text-[11px] text-gray-500 mt-0.5">
+              {place.lat.toFixed(5)}, {place.lng.toFixed(5)} ·{' '}
+              {place.source === 'gps' ? 'your location' : place.source === 'map' ? 'from the map' : 'search'}
+            </p>
+          </div>
+          <button type="button" onClick={() => onChange(null)}
+            className="text-xs text-gray-400 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded">
+            Change
+          </button>
+        </div>
+      )}
+
+      {!place && (
+        <>
+          <button
+            type="button"
+            onClick={useGps}
+            disabled={locating}
+            className="w-full h-11 mb-2 rounded-xl bg-white/[0.04] border border-white/10 text-sm text-gray-200
+              flex items-center justify-center gap-2 hover:border-violet-500/40 transition-colors
+              focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:opacity-60"
+          >
+            {locating ? <Spinner /> : (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
+              </svg>
+            )}
+            {locating ? 'Getting your location…' : 'Use my current location'}
+          </button>
+          {gpsError && <p className="text-xs text-amber-400 mb-2" role="alert">{gpsError}</p>}
+
+          <div className="relative">
+            <input
+              id="place-search"
+              type="search"
+              value={query}
+              onChange={(e) => { setQuery(e.target.value); setOpen(true); }}
+              onFocus={() => setOpen(true)}
+              placeholder="…or search a place, e.g. FC Road"
+              autoComplete="off"
+              aria-describedby={error ? 'place-error' : undefined}
+              className={fieldClass}
+            />
+            {showList && (
+              <ul className="mt-1 rounded-xl bg-[#161B25] border border-white/10 overflow-hidden" role="listbox"
+                aria-label="Search results" aria-live="polite">
+                {search.status === 'searching' && search.results.length === 0 && (
+                  <li className="px-4 py-3 text-xs text-gray-500 flex items-center gap-2"><Spinner className="w-3 h-3" /> Searching…</li>
+                )}
+                {search.status === 'error' && (
+                  <li className="px-4 py-3 text-xs text-red-400 flex items-center justify-between gap-2">
+                    <span>{describeMapsError(search.error, 'search')}</span>
+                    <button type="button" onClick={search.retry} className="text-violet-300 underline">Retry</button>
+                  </li>
+                )}
+                {search.status === 'done' && search.results.length === 0 && (
+                  <li className="px-4 py-3 text-xs text-gray-500">No places found in Pune</li>
+                )}
+                {search.results.map((r) => (
+                  <li key={r.placeId}>
+                    <button type="button" role="option" aria-selected={false} onClick={() => pick(r)}
+                      className="w-full text-left px-4 py-2.5 hover:bg-white/[0.05] focus:bg-white/[0.05] outline-none">
+                      <span className="block text-sm text-gray-100 truncate">{r.name}</span>
+                      {r.secondaryText && <span className="block text-[11px] text-gray-500 truncate">{r.secondaryText}</span>}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </>
+      )}
+      <FieldError id="place-error" msg={error} />
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Page
+// ─────────────────────────────────────────────────────────────────────────────
+
+function ReportPageContent() {
+  const router          = useRouter();
+  const searchParams    = useSearchParams();
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const authChecked     = useAuthStore((s) => s.authChecked);
+  useHideMapControls();
+
+  const [type,      setType]      = useState<ReportType | ''>('');
   const [severity,  setSeverity]  = useState(3);
-  const [location,  setLocation]  = useState('');
   const [desc,      setDesc]      = useState('');
+  const [when,      setWhen]      = useState(() => toLocalInput(new Date()));
   const [anonymous, setAnonymous] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [place,     setPlace]     = useState<ChosenPlace | null>(null);
+
   const [loading,   setLoading]   = useState(false);
+  const [submitted, setSubmitted] = useState<{ id: string; lat: number; lng: number; name: string | null } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  // ── Initial state: saved draft (after a login round-trip) or ?lat&lng ─────
+  const initialised = useRef(false);
+  useEffect(() => {
+    if (initialised.current) return;
+    initialised.current = true;
+
+    const draft = readDraft();
+    if (draft) {
+      setType(draft.type);
+      setSeverity(draft.severity);
+      setDesc(draft.desc);
+      setWhen(draft.when);
+      setAnonymous(draft.anonymous);
+      setPlace(draft.place);
+      return;
+    }
+
+    const lat = Number(searchParams.get('lat'));
+    const lng = Number(searchParams.get('lng'));
+    if (searchParams.get('lat') && searchParams.get('lng') && inPune(lat, lng)) {
+      setPlace({ lat, lng, name: searchParams.get('locationName'), source: 'map' });
+    }
+  }, [searchParams]);
+
+  // ── Name a GPS / map point that came without one ──────────────────────────
+  const placeKey = place ? `${place.lat},${place.lng}` : '';
+  useEffect(() => {
+    if (!place || place.name) return;
+    const ctrl = new AbortController();
+    reverseGeocode(place.lat, place.lng, ctrl.signal)
+      .then((r) => setPlace((p) => (p && `${p.lat},${p.lng}` === placeKey
+        ? { ...p, name: r.name ?? `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}` } : p)))
+      .catch(() => setPlace((p) => (p && !p.name ? { ...p, name: `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}` } : p)));
+    return () => ctrl.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placeKey]);
+
+  const maxWhen = useMemo(() => toLocalInput(new Date()), [loading, submitted]); // refreshed on each submit attempt
+
+  const clientErrors = (): Record<string, string> => {
+    const e: Record<string, string> = {};
+    if (!type) e.report_type = 'Choose what happened';
+    if (!place) e.lat = 'Choose where it happened';
+    const t = new Date(when).getTime();
+    if (!when || Number.isNaN(t)) e.occurred_at = 'Choose when it happened';
+    else if (t > Date.now() + 60_000) e.occurred_at = 'The time cannot be in the future';
+    return e;
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!type || !location) return;
+    setFormError(null);
+    const errs = clientErrors();
+    setFieldErrors(errs);
+    if (Object.keys(errs).length > 0 || !place || !type) return;
+
+    // Keep the form if the submit turns into a login round-trip.
+    const draft: Draft = { type, severity, desc, when, anonymous, place };
+    try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft)); } catch { /* private mode */ }
+
     setLoading(true);
-    // Simulate submit — wire to POST /api/v1/reports when backend is ready
-    await new Promise((r) => setTimeout(r, 1200));
-    setLoading(false);
-    setSubmitted(true);
+    try {
+      const { report } = await createReport({
+        reportType:   type,
+        severity,
+        description:  desc.trim() || null,
+        lat:          place.lat,
+        lng:          place.lng,
+        occurredAt:   new Date(when).toISOString(),
+        locationText: place.name ? place.name.slice(0, 200) : null,
+        isAnonymous:  anonymous,
+      });
+      try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
+      setSubmitted({ id: report.id, lat: place.lat, lng: place.lng, name: place.name });
+    } catch (err) {
+      const status = axios.isAxiosError(err) ? err.response?.status : undefined;
+      if (status === 401) {
+        // The api-client is redirecting to /login?returnTo=/report; the draft is saved.
+        setFormError('Please log in to submit your report. Taking you to the login page…');
+      } else if (isApiError(err, 'RATE_LIMITED')) {
+        setFormError(getApiErrorMessage(err));
+      } else if (isApiError(err, 'OUT_OF_BOUNDS')) {
+        setFieldErrors({ lat: 'This place is outside Pune. Reports are for Pune only.' });
+      } else {
+        const fields = getApiFieldErrors(err);
+        if (Object.keys(fields).length > 0) {
+          setFieldErrors(fields);
+          setFormError('Please fix the highlighted fields.');
+        } else if (axios.isAxiosError(err) && !err.response) {
+          setFormError('Can’t reach SafePune right now. Check your connection and try again.');
+        } else {
+          setFormError(getApiErrorMessage(err));
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (submitted) {
+    const mapHref = `/dashboard?lat=${submitted.lat}&lng=${submitted.lng}${submitted.name ? `&locationName=${encodeURIComponent(submitted.name)}` : ''}`;
     return (
       <div className="pointer-events-auto absolute inset-0 bg-[#0E1117]/95
-        flex flex-col items-center justify-center gap-6 p-6">
+        flex flex-col items-center justify-center gap-6 p-6" role="status">
         <div className="w-20 h-20 rounded-full bg-teal-500/10 border border-teal-500/20
           flex items-center justify-center">
           <svg viewBox="0 0 24 24" fill="none" stroke="#7ECBA1"
@@ -55,18 +377,18 @@ export default function ReportPage() {
         <div className="text-center">
           <h2 className="text-xl font-bold text-white mb-2">Report submitted</h2>
           <p className="text-sm text-gray-500 leading-relaxed max-w-xs">
-            Thank you. Your report helps keep Pune safer.
-            It will be reviewed and update the safety score within 5 minutes.
+            Thank you. Your report helps keep Pune safer. It is now pending review
+            {anonymous ? ' and is shown without your name' : ''}.
           </p>
         </div>
-        <button
-          onClick={() => router.push('/dashboard')}
+        <Link
+          href={mapHref}
           className="px-6 py-3 rounded-2xl bg-violet-600 hover:bg-violet-500
             text-white text-sm font-medium transition-colors
             focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
         >
-          Back to map
-        </button>
+          Back to the map
+        </Link>
       </div>
     );
   }
@@ -74,7 +396,7 @@ export default function ReportPage() {
   return (
     <div className="pointer-events-auto absolute inset-0 bg-[#0E1117]
       overflow-y-auto flex flex-col"
-      style={{ paddingBottom: 'calc(env(safe-area-inset-bottom,0px) + 80px)' }}>
+      style={{ paddingBottom: 'calc(env(safe-area-inset-bottom,0px) + 150px)' }}>
 
       {/* Header */}
       <div className="flex items-center gap-3 p-4 border-b border-white/[0.06]">
@@ -98,16 +420,21 @@ export default function ReportPage() {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="flex flex-col gap-6 p-4">
+      {authChecked && !isAuthenticated && (
+        <p className="mx-4 mt-4 px-4 py-3 rounded-xl bg-white/[0.03] border border-white/[0.06] text-xs text-gray-400">
+          You can fill this in now. You’ll be asked to log in when you submit; your report is kept.
+        </p>
+      )}
+
+      <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-6 p-4">
 
         {/* Incident type */}
         <div>
-          <label className="block text-xs font-medium text-gray-500
-            uppercase tracking-widest mb-3">
+          <p className="block text-xs font-medium text-gray-500 uppercase tracking-widest mb-3" id="type-label">
             Type of incident <span className="text-red-500">*</span>
-          </label>
-          <div className="grid grid-cols-3 gap-2" role="group" aria-label="Incident type">
-            {INCIDENT_TYPES.map((t) => (
+          </p>
+          <div className="grid grid-cols-3 gap-2" role="group" aria-labelledby="type-label">
+            {REPORT_TYPES.map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -125,32 +452,36 @@ export default function ReportPage() {
               </button>
             ))}
           </div>
+          <FieldError msg={fieldErrors.report_type} />
         </div>
 
         {/* Location */}
+        <LocationPicker
+          place={place}
+          onChange={(p) => { setPlace(p); setFieldErrors(({ lat: _l, lng: _g, location_text: _t, ...rest }) => rest); }}
+          error={fieldErrors.lat ?? fieldErrors.lng ?? fieldErrors.location_text}
+        />
+
+        {/* When */}
         <div>
-          <label htmlFor="location" className="block text-xs font-medium
-            text-gray-500 uppercase tracking-widest mb-2">
-            Location <span className="text-red-500">*</span>
+          <label htmlFor="occurred-at" className="block text-xs font-medium text-gray-500 uppercase tracking-widest mb-2">
+            When did it happen? <span className="text-red-500">*</span>
           </label>
           <input
-            id="location"
-            type="text"
-            value={location}
-            onChange={(e) => setLocation(e.target.value)}
-            placeholder="e.g. FC Road near Café Coffee Day"
-            required
-            className="w-full h-11 rounded-xl bg-[#161B25] border border-white/10
-              px-4 text-sm text-gray-100 placeholder:text-gray-600 outline-none
-              focus:border-violet-500/60 focus:ring-1 focus:ring-violet-500/30
-              transition-all"
+            id="occurred-at"
+            type="datetime-local"
+            value={when}
+            max={maxWhen}
+            onChange={(e) => setWhen(e.target.value)}
+            className={`${fieldClass} [color-scheme:dark]`}
           />
+          <FieldError msg={fieldErrors.occurred_at} />
         </div>
 
         {/* Severity */}
         <div>
           <div className="flex items-center justify-between mb-3">
-            <label className="text-xs font-medium text-gray-500 uppercase tracking-widest">
+            <label htmlFor="severity" className="text-xs font-medium text-gray-500 uppercase tracking-widest">
               Severity
             </label>
             <span className="text-xs font-medium text-violet-400">
@@ -158,11 +489,12 @@ export default function ReportPage() {
             </span>
           </div>
           <input
+            id="severity"
             type="range"
             min={1} max={5} step={1}
             value={severity}
             onChange={(e) => setSeverity(Number(e.target.value))}
-            aria-label={`Severity level ${severity} of 5: ${SEVERITY_LABELS[severity]}`}
+            aria-valuetext={`${severity} of 5: ${SEVERITY_LABELS[severity]}`}
             className="w-full accent-violet-500"
           />
           <div className="flex justify-between mt-1">
@@ -170,6 +502,7 @@ export default function ReportPage() {
               <span key={n} className="text-[10px] text-gray-700">{n}</span>
             ))}
           </div>
+          <FieldError msg={fieldErrors.severity} />
         </div>
 
         {/* Description */}
@@ -182,32 +515,36 @@ export default function ReportPage() {
             id="description"
             rows={4}
             value={desc}
-            onChange={(e) => setDesc(e.target.value)}
-            placeholder="Describe what happened (optional but helpful)…"
-            maxLength={2000}
+            onChange={(e) => setDesc(e.target.value.slice(0, DESC_MAX))}
+            placeholder="Describe what happened (optional but helpful). Don’t include names or phone numbers."
+            maxLength={DESC_MAX}
             className="w-full rounded-xl bg-[#161B25] border border-white/10
               px-4 py-3 text-sm text-gray-100 placeholder:text-gray-600 outline-none
               focus:border-violet-500/60 focus:ring-1 focus:ring-violet-500/30
               transition-all resize-none"
           />
-          <p className="text-[10px] text-gray-700 text-right mt-1">
-            {desc.length} / 2000
-          </p>
+          <div className="flex items-start justify-between mt-1">
+            <FieldError msg={fieldErrors.description} />
+            <p className={`text-[10px] ml-auto ${desc.length > DESC_MAX * 0.9 ? 'text-amber-400' : 'text-gray-600'}`}
+              aria-live="polite">
+              {desc.length} / {DESC_MAX}
+            </p>
+          </div>
         </div>
 
         {/* Anonymous toggle */}
-        <label className="flex items-center justify-between cursor-pointer
-          p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06]">
+        <div className="flex items-center justify-between p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06]">
           <div>
-            <p className="text-sm font-medium text-gray-300">Submit anonymously</p>
+            <p className="text-sm font-medium text-gray-300" id="anon-label">Submit anonymously</p>
             <p className="text-xs text-gray-600 mt-0.5">
-              Your name and account will not be linked to this report
+              Your name is never shown publicly. Moderators can still act on abuse.
             </p>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={anonymous}
+            aria-labelledby="anon-label"
             onClick={() => setAnonymous((a) => !a)}
             className={`relative w-11 h-6 rounded-full transition-colors flex-shrink-0
               focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
@@ -220,33 +557,41 @@ export default function ReportPage() {
               aria-hidden="true"
             />
           </button>
-        </label>
+        </div>
+
+        {formError && (
+          <p className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-sm text-red-300" role="alert">
+            {formError}
+          </p>
+        )}
 
         {/* Submit */}
         <button
           type="submit"
-          disabled={!type || !location || loading}
+          disabled={loading}
           className={`w-full h-12 rounded-2xl font-semibold text-sm
             flex items-center justify-center gap-2 transition-all
             focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
-            ${(!type || !location)
-              ? 'bg-white/[0.05] border border-white/10 text-gray-600 cursor-not-allowed'
+            ${(!type || !place)
+              ? 'bg-white/[0.05] border border-white/10 text-gray-500'
               : loading
               ? 'bg-violet-600/70 text-white/70 cursor-wait'
               : 'bg-violet-600 hover:bg-violet-500 text-white active:scale-[0.98]'}`}
         >
-          {loading && (
-            <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24"
-              fill="none" aria-hidden="true">
-              <circle cx="12" cy="12" r="10" stroke="currentColor"
-                strokeWidth="3" strokeDasharray="31.4"
-                strokeDashoffset="10" strokeLinecap="round"/>
-            </svg>
-          )}
+          {loading && <Spinner />}
           {loading ? 'Submitting…' : 'Submit report'}
         </button>
 
       </form>
     </div>
+  );
+}
+
+// useSearchParams() requires a Suspense boundary for static prerendering (Next.js 14).
+export default function ReportPage() {
+  return (
+    <Suspense fallback={null}>
+      <ReportPageContent />
+    </Suspense>
   );
 }

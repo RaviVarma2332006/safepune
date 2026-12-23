@@ -257,8 +257,11 @@ instance.interceptors.response.use(
     }
 
     // No session hint → the user was never logged in on this browser (or
-    // logged out). Don't call /refresh; the caller treats 401 as logged out.
+    // logged out). Don't call /refresh. A read is just "logged out" for the
+    // caller; a write (submit a report, add a contact…) needs a session, so
+    // send the user to log in and come back.
     if (!hasSessionHint()) {
+      if (isWriteRequest(originalConfig)) redirectToLogin();
       return Promise.reject(error);
     }
 
@@ -297,12 +300,21 @@ function handleSessionExpired(): void {
     });
 
   if (typeof window === 'undefined') return;
+  if (isPublicPath(window.location.pathname)) return;
+  redirectToLogin();
+}
 
+function isWriteRequest(config: AxiosRequestConfig): boolean {
+  const method = (config.method ?? 'get').toLowerCase();
+  return method !== 'get' && method !== 'head' && method !== 'options';
+}
+
+/** Go to /login and come back to the current page afterwards (never loops from /login). */
+function redirectToLogin(): void {
+  if (typeof window === 'undefined') return;
   const { pathname, search } = window.location;
-  if (isPublicPath(pathname)) return;
-
-  const returnTo = encodeURIComponent(pathname + search);
-  window.location.href = `/login?returnTo=${returnTo}`;
+  if (pathname === '/login') return;
+  window.location.href = `/login?returnTo=${encodeURIComponent(pathname + search)}`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

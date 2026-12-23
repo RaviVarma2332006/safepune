@@ -1,0 +1,412 @@
+'use client';
+
+/**
+ * SafePune — Profile
+ * FILE: apps/web/app/(auth)/profile/page.tsx
+ *
+ *   - Name, phone, role badge.
+ *   - Edit name + preferred language → PATCH /users/me (auth store updated).
+ *   - Emergency contacts (#contacts, linked from /sos): list, add (name,
+ *     phone, relationship), make primary, remove; max 5; inline validation
+ *     plus the API's `fields` / 409 messages.
+ *   - Log out through the auth store (POST /auth/logout, then /login).
+ *   - Logged out → "Log in to manage your profile".
+ */
+
+import { useEffect, useState, type FormEvent } from 'react';
+import Link from 'next/link';
+
+import { CONTACTS_QUERY_KEY, useContacts } from '@/hooks/useContacts';
+import { useHideMapControls } from '@/hooks/useHideMapControls';
+import { getApiErrorMessage, getApiFieldErrors } from '@/lib/api-client';
+import {
+  addContact,
+  CONTACT_PHONE_RE,
+  deleteContact,
+  normaliseIndianPhone,
+  RELATIONSHIPS,
+  setPrimaryContact,
+  updateMe,
+  type EmergencyContact,
+  type Relationship,
+} from '@/lib/users-api';
+import { useAuthStore, type PreferredLanguage, type UserRole } from '@/stores/auth-store';
+import { useQueryClient } from '@tanstack/react-query';
+
+const LANGUAGES: Array<{ id: PreferredLanguage; label: string }> = [
+  { id: 'en', label: 'English' },
+  { id: 'hi', label: 'हिन्दी (Hindi)' },
+  { id: 'mr', label: 'मराठी (Marathi)' },
+];
+
+const ROLE_LABELS: Record<UserRole, string> = {
+  user:        'Member',
+  verifier:    'Community verifier',
+  ngo_partner: 'NGO partner',
+  city_admin:  'City admin',
+  moderator:   'Moderator',
+  super_admin: 'Super admin',
+};
+
+const fieldClass = `w-full h-11 rounded-xl bg-[#161B25] border border-white/10
+  px-4 text-sm text-gray-100 placeholder:text-gray-600 outline-none
+  focus:border-violet-500/60 focus:ring-1 focus:ring-violet-500/30 transition-all`;
+
+const labelClass = 'block text-xs font-medium text-gray-500 uppercase tracking-widest mb-2';
+
+function FieldError({ msg }: { msg?: string }) {
+  return msg ? <p className="text-xs text-red-400 mt-1.5" role="alert">{msg}</p> : null;
+}
+
+function Card({ children, id, title }: { children: React.ReactNode; id?: string; title: string }) {
+  return (
+    <section id={id} className="rounded-2xl bg-white/[0.03] border border-white/[0.06] p-4 scroll-mt-4" aria-labelledby={`${id ?? title}-h`}>
+      <h2 id={`${id ?? title}-h`} className="text-sm font-semibold text-white mb-3">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function formatPhone(p: string): string {
+  const m = /^\+91(\d{5})(\d{5})$/.exec(p);
+  return m ? `+91 ${m[1]} ${m[2]}` : p;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Profile details
+// ─────────────────────────────────────────────────────────────────────────────
+
+function ProfileForm() {
+  const user       = useAuthStore((s) => s.user);
+  const updateUser = useAuthStore((s) => s.updateUser);
+
+  const [name, setName] = useState(user?.fullName ?? '');
+  const [lang, setLang] = useState<PreferredLanguage>(user?.preferredLanguage ?? 'en');
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [fields, setFields] = useState<Record<string, string>>({});
+
+  if (!user) return null;
+  const dirty = name.trim() !== user.fullName || lang !== user.preferredLanguage;
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const trimmed = name.trim();
+    if (trimmed.length < 2) { setFields({ full_name: 'Name must be at least 2 characters' }); return; }
+    setFields({});
+    setState('saving');
+    try {
+      const patch: { fullName?: string; preferredLanguage?: PreferredLanguage } = {};
+      if (trimmed !== user.fullName) patch.fullName = trimmed;
+      if (lang !== user.preferredLanguage) patch.preferredLanguage = lang;
+      const { user: updated } = await updateMe(patch);
+      updateUser(updated);
+      setName(updated.fullName);
+      setState('saved');
+    } catch (err) {
+      setFields(getApiFieldErrors(err));
+      setError(getApiErrorMessage(err));
+      setState('error');
+    }
+  };
+
+  return (
+    <form onSubmit={save} noValidate className="flex flex-col gap-4">
+      <div>
+        <label htmlFor="full-name" className={labelClass}>Name</label>
+        <input id="full-name" value={name} maxLength={100} autoComplete="name"
+          onChange={(e) => { setName(e.target.value); setState('idle'); }} className={fieldClass} />
+        <FieldError msg={fields.full_name} />
+      </div>
+      <div>
+        <label htmlFor="language" className={labelClass}>Preferred language</label>
+        <select id="language" value={lang}
+          onChange={(e) => { setLang(e.target.value as PreferredLanguage); setState('idle'); }}
+          className={`${fieldClass} [color-scheme:dark]`}>
+          {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+        </select>
+        <FieldError msg={fields.preferred_language} />
+      </div>
+      {state === 'error' && error && Object.keys(fields).length === 0 && (
+        <p className="text-xs text-red-400" role="alert">{error}</p>
+      )}
+      <div className="flex items-center gap-3">
+        <button type="submit" disabled={!dirty || state === 'saving'}
+          className="h-10 px-5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:bg-white/[0.05]
+            disabled:text-gray-600 text-white text-sm font-medium transition-colors
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+          {state === 'saving' ? 'Saving…' : 'Save changes'}
+        </button>
+        {state === 'saved' && !dirty && (
+          <span className="text-xs text-teal-400" role="status">✓ Saved</span>
+        )}
+      </div>
+    </form>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Emergency contacts
+// ─────────────────────────────────────────────────────────────────────────────
+
+function AddContactForm({ onAdded, existing }: { onAdded: () => void; existing: EmergencyContact[] }) {
+  const ownPhone = useAuthStore((s) => s.user?.phone);
+  const [name,  setName]  = useState('');
+  const [phone, setPhone] = useState('');
+  const [rel,   setRel]   = useState<Relationship | ''>('');
+  const [busy,  setBusy]  = useState(false);
+  const [fields, setFields] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  const validate = (): Record<string, string> => {
+    const e: Record<string, string> = {};
+    if (name.trim().length < 2) e.contact_name = 'Enter a name (at least 2 characters)';
+    const p = normaliseIndianPhone(phone);
+    if (!CONTACT_PHONE_RE.test(p)) e.contact_phone = 'Enter a 10-digit Indian mobile number starting with 6–9';
+    else if (p === ownPhone) e.contact_phone = 'You cannot add your own number';
+    else if (existing.some((c) => c.contactPhone === p)) e.contact_phone = 'This number is already in your contacts';
+    return e;
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const errs = validate();
+    setFields(errs);
+    if (Object.keys(errs).length > 0) return;
+    setBusy(true);
+    try {
+      await addContact({ contactName: name.trim(), contactPhone: normaliseIndianPhone(phone), relationship: rel || null });
+      setName(''); setPhone(''); setRel('');
+      onAdded();
+    } catch (err) {
+      const f = getApiFieldErrors(err);
+      setFields(f);
+      if (Object.keys(f).length === 0) setError(getApiErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} noValidate className="flex flex-col gap-3 mt-4 pt-4 border-t border-white/[0.06]"
+      aria-label="Add an emergency contact">
+      <p className="text-xs font-medium text-gray-400">Add a contact</p>
+      <div>
+        <label htmlFor="contact-name" className="sr-only">Contact name</label>
+        <input id="contact-name" value={name} maxLength={100} placeholder="Name" autoComplete="off"
+          onChange={(e) => setName(e.target.value)} className={fieldClass} aria-invalid={!!fields.contact_name} />
+        <FieldError msg={fields.contact_name} />
+      </div>
+      <div>
+        <label htmlFor="contact-phone" className="sr-only">Mobile number</label>
+        <input id="contact-phone" value={phone} inputMode="tel" placeholder="Mobile, e.g. 98765 43210" autoComplete="off"
+          onChange={(e) => setPhone(e.target.value)} onBlur={() => phone && setPhone(normaliseIndianPhone(phone))}
+          className={fieldClass} aria-invalid={!!fields.contact_phone} />
+        <FieldError msg={fields.contact_phone} />
+      </div>
+      <div>
+        <label htmlFor="contact-rel" className="sr-only">Relationship</label>
+        <select id="contact-rel" value={rel} onChange={(e) => setRel(e.target.value as Relationship | '')}
+          className={`${fieldClass} [color-scheme:dark] capitalize`}>
+          <option value="">Relationship (optional)</option>
+          {RELATIONSHIPS.map((r) => <option key={r} value={r} className="capitalize">{r}</option>)}
+        </select>
+        <FieldError msg={fields.relationship} />
+      </div>
+      {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
+      <button type="submit" disabled={busy}
+        className="h-10 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-60 text-white text-sm font-medium
+          focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+        {busy ? 'Adding…' : 'Add contact'}
+      </button>
+    </form>
+  );
+}
+
+function ContactRow({ c, onChanged }: { c: EmergencyContact; onChanged: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setError(null);
+    try { await fn(); onChanged(); } catch (err) { setError(getApiErrorMessage(err)); setBusy(false); }
+  };
+
+  return (
+    <li className="py-3 border-b border-white/[0.04] last:border-0" data-testid="contact-row">
+      <div className="flex items-center gap-3">
+        <div className="w-9 h-9 rounded-full bg-violet-600/15 text-violet-300 text-sm font-semibold
+          flex items-center justify-center flex-shrink-0" aria-hidden="true">
+          {c.contactName.charAt(0).toUpperCase()}
+        </div>
+        <div className="flex-1 min-w-0">
+          <p className="text-sm text-gray-100 truncate">
+            {c.contactName}
+            {c.isPrimary && (
+              <span className="ml-2 text-[10px] font-semibold text-teal-300 bg-teal-500/10 border border-teal-500/20
+                rounded px-1.5 py-0.5 align-middle">PRIMARY</span>
+            )}
+          </p>
+          <p className="text-xs text-gray-500">
+            {formatPhone(c.contactPhone)}{c.relationship ? <span className="capitalize"> · {c.relationship}</span> : null}
+          </p>
+        </div>
+        {!confirm ? (
+          <div className="flex items-center gap-2">
+            {!c.isPrimary && (
+              <button type="button" disabled={busy} onClick={() => run(() => setPrimaryContact(c.id))}
+                className="text-[11px] text-gray-400 hover:text-white px-2 py-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+                Make primary
+              </button>
+            )}
+            <button type="button" disabled={busy} onClick={() => setConfirm(true)} aria-label={`Remove ${c.contactName}`}
+              className="text-[11px] text-red-400 hover:text-red-300 px-2 py-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500">
+              Remove
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <button type="button" disabled={busy} onClick={() => run(() => deleteContact(c.id))}
+              className="text-[11px] font-semibold text-white bg-red-600 hover:bg-red-500 px-2.5 py-1 rounded
+                focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400">
+              {busy ? 'Removing…' : 'Confirm'}
+            </button>
+            <button type="button" disabled={busy} onClick={() => setConfirm(false)}
+              className="text-[11px] text-gray-400 px-2 py-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+              Cancel
+            </button>
+          </div>
+        )}
+      </div>
+      {error && <p className="text-xs text-red-400 mt-1.5 ml-12" role="alert">{error}</p>}
+    </li>
+  );
+}
+
+function ContactsSection() {
+  const qc = useQueryClient();
+  const { data, isLoading, isError, error, refetch } = useContacts();
+  const refresh = () => { void qc.invalidateQueries({ queryKey: CONTACTS_QUERY_KEY }); };
+
+  // /sos links to /profile#contacts: scroll there once the list has rendered.
+  useEffect(() => {
+    if (data && window.location.hash === '#contacts') {
+      document.getElementById('contacts')?.scrollIntoView({ block: 'start' });
+    }
+  }, [data]);
+
+  const contacts = data?.contacts ?? [];
+  const max = data?.max ?? 5;
+
+  return (
+    <Card id="contacts" title={`Emergency contacts${data ? ` (${contacts.length}/${max})` : ''}`}>
+      <p className="text-xs text-gray-500 leading-relaxed mb-3">
+        When you trigger SOS, these people get an SMS with your live location. The primary contact is
+        notified first. You can add up to {max}.
+      </p>
+
+      {isLoading && <p className="text-xs text-gray-500 py-2">Loading contacts…</p>}
+      {isError && (
+        <div className="text-xs text-red-400 py-2 flex items-center gap-3" role="alert">
+          <span>Couldn’t load your contacts: {getApiErrorMessage(error)}</span>
+          <button type="button" onClick={() => refetch()} className="text-violet-300 underline">Retry</button>
+        </div>
+      )}
+
+      {data && contacts.length === 0 && (
+        <p className="text-sm text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2.5">
+          No emergency contacts yet. Add at least one so SOS can alert someone.
+        </p>
+      )}
+
+      {contacts.length > 0 && (
+        <ul className="divide-y divide-white/[0.04]" aria-label="Your emergency contacts">
+          {contacts.map((c) => <ContactRow key={c.id} c={c} onChanged={refresh} />)}
+        </ul>
+      )}
+
+      {data && contacts.length < max && <AddContactForm onAdded={refresh} existing={contacts} />}
+      {data && contacts.length >= max && (
+        <p className="text-xs text-gray-500 mt-3">
+          You have the maximum of {max} contacts. Remove one to add someone else.
+        </p>
+      )}
+    </Card>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Page
+// ─────────────────────────────────────────────────────────────────────────────
+
+export default function ProfilePage() {
+  const user            = useAuthStore((s) => s.user);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const isLoading       = useAuthStore((s) => s.isLoading);
+  const authChecked     = useAuthStore((s) => s.authChecked);
+  const logout          = useAuthStore((s) => s.logout);
+  const [loggingOut, setLoggingOut] = useState(false);
+  useHideMapControls();
+
+  const shell = 'pointer-events-auto absolute inset-0 bg-[#0E1117] overflow-y-auto';
+
+  if (!isAuthenticated || !user) {
+    if (isLoading || !authChecked) {
+      return <div className={`${shell} flex items-center justify-center text-sm text-gray-500`}>Loading your profile…</div>;
+    }
+    return (
+      <div className={`${shell} flex flex-col items-center justify-center gap-5 p-6 text-center`}>
+        <div className="w-16 h-16 rounded-full bg-violet-600/10 border border-violet-500/20 flex items-center justify-center">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#B5A8FF" strokeWidth="2" className="w-7 h-7" aria-hidden="true">
+            <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/>
+          </svg>
+        </div>
+        <div>
+          <h1 className="text-lg font-semibold text-white mb-1">Log in to manage your profile</h1>
+          <p className="text-sm text-gray-500 max-w-xs">Your name, language and the emergency contacts SOS alerts.</p>
+        </div>
+        <Link href="/login?returnTo=%2Fprofile"
+          className="px-6 py-3 rounded-2xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+          Log in
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className={shell} style={{ paddingBottom: 'calc(env(safe-area-inset-bottom,0px) + 150px)' }}>
+      <header className="flex items-center gap-4 p-4 border-b border-white/[0.06]">
+        <div className="w-12 h-12 rounded-full bg-violet-600/20 text-violet-200 text-lg font-semibold
+          flex items-center justify-center" aria-hidden="true">
+          {user.fullName.charAt(0).toUpperCase()}
+        </div>
+        <div className="flex-1 min-w-0">
+          <h1 className="text-base font-semibold text-white truncate" data-testid="profile-name">{user.fullName}</h1>
+          <p className="text-xs text-gray-500">{formatPhone(user.phone)}</p>
+        </div>
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-violet-300 bg-violet-600/15
+          border border-violet-500/30 rounded-full px-2.5 py-1">
+          {ROLE_LABELS[user.role] ?? user.role}
+        </span>
+      </header>
+
+      <div className="flex flex-col gap-4 p-4">
+        <Card title="Your details"><ProfileForm /></Card>
+        <ContactsSection />
+        <button
+          type="button"
+          disabled={loggingOut}
+          onClick={() => { setLoggingOut(true); void logout(); }}
+          className="h-11 rounded-xl border border-red-500/30 text-red-300 hover:bg-red-500/10 text-sm font-medium
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-60"
+        >
+          {loggingOut ? 'Logging out…' : 'Log out'}
+        </button>
+      </div>
+    </div>
+  );
+}

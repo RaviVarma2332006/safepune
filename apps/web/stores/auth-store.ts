@@ -94,6 +94,8 @@ export interface AuthUser {
   role:              UserRole;
   preferredLanguage: PreferredLanguage;
   isVerified:        boolean;
+  /** GET/PATCH /users/me: whether an email is on file (only its hash is stored). */
+  hasEmail?:         boolean;
   profilePhotoUrl:   string | null;
   createdAt:         string; // ISO 8601 — serialised as string in sessionStorage
   lastActiveAt:      string | null;
@@ -118,6 +120,13 @@ interface AuthState extends AuthPersistedState {
    * skeleton rather than the unauthenticated UI during the hydration gap.
    */
   isLoading: boolean;
+
+  /**
+   * True once this page load has an answer about the session (initializeAuth
+   * finished, or a login/logout happened). Not persisted. Pages use it to
+   * avoid flashing "you're not logged in" before the check completes.
+   */
+  authChecked: boolean;
 
   /**
    * The last initialization error, if any. Typically null; set if
@@ -257,6 +266,7 @@ export const useAuthStore = create<AuthStore>()(
       user:            null,
       isAuthenticated: false,
       isLoading:       false,
+      authChecked:     false,
       initError:       null,
 
       // ── setSession ────────────────────────────────────────────────────────
@@ -265,6 +275,7 @@ export const useAuthStore = create<AuthStore>()(
           user,
           isAuthenticated: true,
           isLoading:       false,
+          authChecked:     true,
           initError:       null,
         });
       },
@@ -275,6 +286,7 @@ export const useAuthStore = create<AuthStore>()(
           user:            null,
           isAuthenticated: false,
           isLoading:       false,
+          authChecked:     true,
           initError:       null,
         });
       },
@@ -294,7 +306,10 @@ export const useAuthStore = create<AuthStore>()(
         const { isAuthenticated, user, isLoading } = get();
 
         // Idempotency: already hydrated with a usable profile and not forced
-        if (isAuthenticated && isCompleteProfile(user) && !force) return;
+        if (isAuthenticated && isCompleteProfile(user) && !force) {
+          if (!get().authChecked) set({ authChecked: true });
+          return;
+        }
 
         // Guard against concurrent calls
         if (isLoading) return;
@@ -316,6 +331,7 @@ export const useAuthStore = create<AuthStore>()(
             user:            profile,
             isAuthenticated: true,
             isLoading:       false,
+            authChecked:     true,
             initError:       null,
           });
         } catch (err) {
@@ -332,13 +348,15 @@ export const useAuthStore = create<AuthStore>()(
               user:            null,
               isAuthenticated: false,
               isLoading:       false,
+              authChecked:     true,
               initError:       null,
             });
           } else {
             // Network error or server error — preserve existing auth state
             // (user may still be authenticated, just can't verify right now)
             set({
-              isLoading: false,
+              isLoading:   false,
+              authChecked: true,
               initError: err instanceof Error ? err.message : 'Failed to initialize session',
             });
           }
@@ -370,6 +388,7 @@ export const useAuthStore = create<AuthStore>()(
           user:            null,
           isAuthenticated: false,
           isLoading:       false,
+          authChecked:     true,
           initError:       null,
         });
 

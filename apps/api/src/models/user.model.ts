@@ -402,6 +402,41 @@ function isPastRetentionWindow(user: User): boolean {
 }
 
 
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 5 — WIRE SHAPES (snake_case, docs/api-contract.md section 6)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** GET/PATCH /users/me — the profile as sent on the wire. Never the email itself. */
+function toWireProfile(user: User) {
+  return {
+    id:                 user.id,
+    phone:              user.phone,
+    full_name:          user.fullName,
+    role:               user.role,
+    preferred_language: user.preferredLanguage,
+    is_verified:        user.isVerified,
+    has_email:          user.emailHash !== null,
+    profile_photo_url:  user.profilePhotoUrl,
+    created_at:         user.createdAt,
+    last_active_at:     user.lastActiveAt,
+  };
+}
+
+/** /users/me/contacts — primary = priority_order 1 (notified first). */
+function toWireContact(c: EmergencyContact) {
+  return {
+    id:             c.id,
+    contact_name:   c.contactName,
+    contact_phone:  c.contactPhone,
+    relationship:   c.relationship,
+    notify_on_sos:  c.notifyOnSos,
+    is_primary:     c.priorityOrder === 1,
+    priority_order: c.priorityOrder,
+    created_at:     c.createdAt,
+  };
+}
+
+
 // ── Named export object ───────────────────────────────────────────────────────
 
 /**
@@ -425,6 +460,8 @@ export const UserModel = {
   // API response shaping
   toProfile,
   toSafeUser,
+  toWireProfile,
+  toWireContact,
 
   // SQL parameter building
   buildInsertValues,

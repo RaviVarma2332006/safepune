@@ -62,6 +62,7 @@ import React, {
 import { useRouter } from 'next/navigation';
 
 import { useMapContext } from '@/components/map/MapCanvas';
+import { useContacts } from '@/hooks/useContacts';
 import { useMapStore }   from '@/stores/map-store';
 
 import {
@@ -244,6 +245,34 @@ function StatusBar({ status, socketStatus, durationSecs }: StatusBarProps) {
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 5 — CONTACTS PANEL
 // ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Idle-screen notice: SOS texts the user's emergency contacts, so say so
+ * plainly when there are none (or when we can't know because logged out).
+ */
+function NoContactsNotice() {
+  const { data, isAuthenticated } = useContacts();
+  const authChecked = useAuthStore((s) => s.authChecked);
+  let text: string | null = null;
+  let href = '/profile#contacts';
+  let action = 'Add contacts';
+  if (!isAuthenticated) {
+    if (!authChecked) return null; // don't flash before the session check
+    text = 'You are not logged in, so SOS cannot alert your emergency contacts.';
+    href = '/login?returnTo=%2Fsos';
+    action = 'Log in';
+  } else if (data && data.total === 0) {
+    text = 'You have no emergency contacts. SOS will alert the police, but nobody you know will get an SMS.';
+  }
+  if (!text) return null;
+  return (
+    <div className="relative z-10 mx-4 mt-3 px-4 py-3 rounded-xl bg-[#2A2112] border border-amber-500/40 shadow-lg flex items-start gap-3"
+      role="status" data-testid="sos-no-contacts">
+      <p className="flex-1 text-sm text-amber-300 leading-snug">{text}</p>
+      <a href={href} className="text-sm font-semibold text-amber-200 underline whitespace-nowrap">{action} →</a>
+    </div>
+  );
+}
 
 function ContactsPanel() {
   const contacts = useSosContacts();
@@ -750,6 +779,7 @@ export default function SosPage() {
             {/* ── IDLE: hold-button trigger ─────────────────────────────── */}
             {status === 'idle' && (
               <div className="flex flex-col h-full">
+                <NoContactsNotice />
                 <div className="flex-1 flex items-center justify-center">
                   <HoldButton onTrigger={handleTrigger} />
                 </div>

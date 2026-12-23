@@ -8,7 +8,8 @@
  *     (map-store), debounced 500 ms, superseded requests aborted, ≤ 25 markers.
  *   - Police / Hospital chips → GET /maps/emergency-services around the map
  *     centre (3 km), rendered with <EmergencyPin> (click → name, distance).
- *   - The incident ticker is SAMPLE content (labelled so) until /reports/recent exists.
+ *   - Community reports ticker → GET /reports/recent every 60 s (real reports
+ *     only; an empty state when there are none or the API is down).
  */
 
 'use client';
@@ -30,6 +31,7 @@ import EmergencyPin from '@/components/map/EmergencyPin';
 import { useMapStore, type EmergencyMarker, type ViewportBounds } from '@/stores/map-store';
 import { useSosIsActive } from '@/stores/sos-store';
 import { useUser }        from '@/stores/auth-store';
+import { fetchRecentReports, reportTypeLabel } from '@/lib/reports-api';
 import {
   describeMapsError,
   fetchEmergencyServices,
@@ -690,36 +692,74 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 6 — SAMPLE INCIDENT TICKER (not live data)
-// Replaced by GET /reports/recent in the reports task.
+// SECTION 6 — COMMUNITY REPORTS TICKER (GET /reports/recent, polled every 60 s)
+// Real reports only: an empty or failed feed shows a plain empty state.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const MOCK_INCIDENTS = [
-  { type: 'Harassment', area: 'FC Road',       color: '#F4A642' },
-  { type: 'Theft',      area: 'Budhwar Peth',  color: '#E05C5C' },
-  { type: 'Stalking',   area: 'Koregaon Park', color: '#F4A642' },
-  { type: 'Harassment', area: 'Swargate',      color: '#F4A642' },
-];
+const TICKER_POLL_MS   = 60_000;
+const TICKER_ROTATE_MS = 4_000;
 
-function SampleTicker() {
+function severityColor(severity: number): string {
+  return severity >= 4 ? '#E05C5C' : severity === 3 ? '#F4A642' : '#B5A8FF';
+}
+
+function timeAgo(iso: string): string {
+  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
+  if (mins < 1)  return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return `${Math.round(hours / 24)} d ago`;
+}
+
+function ReportsTicker() {
+  const { data, isError, isPending } = useQuery({
+    queryKey:        ['reports', 'recent'],
+    queryFn:         ({ signal }) => fetchRecentReports(signal),
+    refetchInterval: TICKER_POLL_MS,
+    staleTime:       30_000,
+    retry:           1,
+  });
+  const reports = data?.reports ?? [];
+
   const [idx, setIdx] = useState(0);
   useEffect(() => {
-    const id = setInterval(() => setIdx((i) => (i + 1) % MOCK_INCIDENTS.length), 3500);
+    if (reports.length < 2) return;
+    const id = setInterval(() => setIdx((i) => i + 1), TICKER_ROTATE_MS);
     return () => clearInterval(id);
-  }, []);
-  const inc = MOCK_INCIDENTS[idx];
+  }, [reports.length]);
+
+  const inc = reports.length > 0 ? reports[idx % reports.length] : null;
+
   return (
-    <div className="flex items-center gap-3 py-2" aria-label="Sample incidents (example content, not live)">
-      <span className="text-[10px] font-mono font-semibold text-gray-600 tracking-widest
-        border border-white/10 rounded px-1.5 py-0.5 flex-shrink-0">
-        SAMPLE
-      </span>
+    <div className="flex items-center gap-3 py-2" aria-live="polite" data-testid="reports-ticker">
+      {inc ? (
+        <span className="text-[10px] font-mono font-semibold text-teal-300 tracking-widest
+          border border-teal-500/30 rounded px-1.5 py-0.5 flex-shrink-0">
+          LIVE
+        </span>
+      ) : (
+        <span className="text-[10px] font-mono font-semibold text-gray-600 tracking-widest
+          border border-white/10 rounded px-1.5 py-0.5 flex-shrink-0">
+          REPORTS
+        </span>
+      )}
       <div className="w-px h-4 bg-white/[0.06]" aria-hidden="true" />
-      <p className="text-xs text-gray-600 truncate">
-        <span style={{ color: inc.color }}>{inc.type}</span>
-        {' — '}{inc.area}
-        <span className="text-gray-700 ml-2 text-[10px]">example</span>
-      </p>
+      {inc ? (
+        <p className="text-xs text-gray-400 truncate" title={inc.description ?? undefined}>
+          <span style={{ color: severityColor(inc.severity) }}>{reportTypeLabel(inc.reportType)}</span>
+          {inc.area ? <> — {inc.area}</> : null}
+          <span className="text-gray-600 ml-2 text-[10px]">
+            {timeAgo(inc.createdAt)}{inc.status === 'pending' ? ' · unverified' : ''}
+          </span>
+        </p>
+      ) : (
+        <p className="text-xs text-gray-600 truncate">
+          {isPending ? 'Loading community reports…'
+            : isError ? 'Community reports are unavailable right now'
+            : 'No recent community reports'}
+        </p>
+      )}
     </div>
   );
 }
@@ -830,7 +870,7 @@ function DashboardPageContent() {
               </svg>
               <span className="text-xs text-gray-500">Tap anywhere on the map to check safety</span>
             </div>
-            <SampleTicker />
+            <ReportsTicker />
           </div>
         )}
 

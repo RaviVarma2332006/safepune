@@ -219,16 +219,16 @@ Request and response fields are given in **wire (snake)** form. "Casing OK?" com
 | `GET /scores?location_id&hour` | `location/[id]/page.tsx:277` | `location_id, hour` | the above plus `lat, lng, raw_score, advice, is_night, time_multiplier, factors{key: {normalised_value 0–1, weight, contribution}}` | No | n/a (frontend reads camel; OK after the interceptor) | **Should**: same handler as above. The page is only reachable from its own alternatives list (D8). |
 | `GET /maps/alternatives?lat&lng&radius_km&min_score` | `location/[id]/page.tsx:290` | as named | `alternatives[]{location_id, name, ward_name, score, category, distance_km}, count` | No (unmounted) | **No**: params are camel today | **Should**: rewrite with snake params. |
 | `POST /routes/suggest` | `routes/page.tsx:272` | `{origin, destination, mode}`; origin and destination are text or `"lat, lng"` | `origin, destination, routes[]{id, rank, avg_score, min_score, route_category, distance_km, duration_mins, mode, polyline, summary, waypoints[]{lat, lng, score, address}}` | No | n/a (OK after the interceptor) | **Must**: server-side Geocoding plus the Routes API, scored against the nearest locations; bounds check on both ends. |
-| `POST /sos` | `sos-store.ts:331` | `{trigger_source, lat, lng}` | `alert{id, status, trigger_source, triggered_at, lat, lng, contacts_notified[]{contact_id, contact_phone, channel, notified_at, delivered}, nearest_police_station{id, name, phone_primary, distance_m}}, is_existing` | No | Yes today (snake, read raw) | **Must**: needs migration 011 (D9); auth required; 201 for new, 200 for existing; SMS to `emergency_contacts` via `lib/sns.ts`. |
+| `POST /sos` | `sos-store.ts:331` | `{trigger_source, lat, lng}` | `alert{id, status, trigger_source, triggered_at, lat, lng, contacts_notified[]{contact_id, contact_phone, channel, notified_at, delivered}, nearest_police_station{id, name, phone_primary, distance_m}}, is_existing` | No | Yes today (snake, read raw) | **Must**: needs migration 012 (D9; 011 was used by the reports task); auth required; 201 for new, 200 for existing; SMS to `emergency_contacts` via `lib/sns.ts`. |
 | `POST /sos/:id/resolve` | `sos-store.ts:382` | — | `alert{…}` | No | Yes | **Must** (owner only). |
 | `POST /sos/:id/cancel` | `sos-store.ts:408` | `{cancelled_reason?}` | `alert{…}` | No | Yes | **Must** (owner only; status maps per D9). |
 | `GET /sos/:id` | `sos-store.ts:657` | — | `alert{…}, recent_pings[]{lat, lng, accuracy_meters, battery_level, recorded_at}` | No | Yes | **Skip**: its only caller, `rehydrateSosSession`, is never called. |
 | socket `sos:join/leave/ping` in; `sos:location_update/status_update/error` out | `sos-store.ts:442-590` | camel payloads (section 3, rows 18–24) | camel payloads | No | Yes (both camel) | **Must** for the live trail: attach socket.io to the server; read the `access_token` cookie in the handshake (D2); CORS from `env.CORS_ORIGINS`; `withCredentials: true` on the client. |
 | `POST /sos/:id/ping` (REST) | — | — | — | No | — | **Skip** (the socket replaces it). |
 | `GET /sos/active` | — | — | — | No | — | **Skip** (admin). |
-| `POST /reports` | `report/page.tsx:36` (not wired) | `{report_type, severity 1–5, lat, lng, description?, is_anonymous?, occurred_at?}` | `report{id, status, report_type, severity, lat, lng, created_at}` | No | n/a | **Must**: endpoint plus wiring the page; coordinates from `?lat&lng` or the user's position (D10). |
-| `GET /reports/recent` | — | — | — | No | — | **Skip** (the ticker is mock). **Should** only if the ticker is made real. |
-| `GET /users/me/contacts` (+ POST/PATCH/DELETE) | — | — | `contacts[]{id, contact_name, contact_phone, relationship, notify_on_sos, priority_order}, total` | No | — | **Skip** for the API. The SOS endpoint reads contacts server-side. Fix the dead `/profile#contacts` link instead. |
+| `POST /reports` | `report/page.tsx` via `lib/reports-api.ts` | see section 10 | see section 10 | Yes | Yes | done (D10). |
+| `GET /reports/recent`, `GET /reports` | dashboard ticker (`/recent`, 60 s poll); moderation list has no page yet | see section 10 | see section 10 | Yes | Yes | done. |
+| `PATCH /users/me`, `GET/POST/PATCH/DELETE /users/me/contacts` | `profile/page.tsx`, `/sos` notice, via `lib/users-api.ts` | see section 10 | see section 10 | Yes | Yes | done (owner asked for it; overrides the earlier Skip). |
 | `GET /maps/emergency-services` | — | — | — | No (unmounted) | — | **Skip** (the nearest station comes inside the `POST /sos` response). |
 | `GET /maps/heatmap` | — | — | — | No (unmounted) | — | **Skip** (the page is a stub; `HeatmapLayer` is gone). |
 | `GET /maps/search`, `GET /maps/reverse` | `lib/maps-api.ts` (search page, `HomeSearchBar`, `LocationAutocomplete`, dashboard tap) | see section 9 | see section 9 | Yes | Yes | done (D12 overridden). `POST /maps/geocode` is still not built. |
@@ -259,8 +259,8 @@ Request and response fields are given in **wire (snake)** form. "Casing OK?" com
 | D6 | Socket payloads stay camelCase. | SOS task |
 | D7 | New users land on `returnTo` or `/dashboard` (no `/onboarding`). | done |
 | D8 | The dashboard bottom sheet links to `/location/:id` using `location.id` (nearest seeded location within 1.5 km) from the score response. | done |
-| D9 | Migration 011: `cancelled` added to `sos_status`, plus the listed `sos_alerts` columns and a `sos_location_pings` table. | SOS task |
-| D10 | Report coordinates come from `?lat&lng`, else GPS. Nullable `location_text`; `occurred_at` defaults to now; login is required (`is_anonymous` hides the identity). | reports task |
+| D9 | Migration **012** (011 was taken by the reports task): `cancelled` added to `sos_status`, plus the listed `sos_alerts` columns and a `sos_location_pings` table. | SOS task |
+| D10 | Report coordinates come from `?lat&lng`, else GPS, else the server search. Nullable `location_text` (migration 011); `occurred_at` defaults to now; login is required (`is_anonymous` hides the identity publicly; the reporter id is still stored for abuse control). | done |
 | D11 | `weight` comes from `FACTOR_WEIGHTS_DAY`/`_NIGHT`, and `normalised_value = contribution / (weight × 100)` (stored fallback; live scores take it from the algorithm); the snake factor keys are as listed. | done |
 | D12 | **Overridden again by the owner (2026-12-23):** search and reverse geocoding are server-side, `GET /maps/search` and `GET /maps/reverse` (seeded locations + OpenStreetMap Photon/Nominatim, no Google key). The web's Google Places/Geocoder code is removed. See section 9. | done |
 
@@ -370,3 +370,46 @@ lat, lng (rounded), name|null, secondary_text|null, source photon|nominatim|safe
 ```
 
 Removed: `/maps/geocode`, `/maps/score` (replaced by `/scores`). `/maps/search` was re-added server-side (above).
+
+## 10. Users, contacts and reports endpoints as built (2026-12-23)
+
+Same envelope and error rules as section 9. A body-level validation issue (unknown key, empty body) is reported under `fields["(body)"]`. Unauthenticated → 401 `MISSING_TOKEN` / `TOKEN_EXPIRED` / `INVALID_TOKEN`.
+
+### `GET /users/me`, `PATCH /users/me` (session)
+PATCH body: any of `full_name` (2–100, letters incl. Devanagari), `preferred_language` (`en|hi|mr`), `email` (string sets it, stored only as a SHA-256 hash; `null` clears it). `role` or `phone` → 400 with `fields.role` / `fields.phone` "cannot be changed here"; any other key → 400.
+```
+user {id, phone, full_name, role, preferred_language, is_verified, has_email, profile_photo_url, created_at, last_active_at}
+```
+(The `user` inside the auth responses is still camelCase via `UserModel.toProfile`; the web client camelises both, so either works.)
+
+### `/users/me/contacts` (session)
+- `GET` → `contacts[] {id, contact_name, contact_phone, relationship, notify_on_sos, is_primary, priority_order, created_at}, total, max (5)`, primary first.
+- `POST` `{contact_name 2–100, contact_phone ^\+91[6-9]\d{9}$, relationship? mother|father|sister|brother|friend|colleague|spouse|other, notify_on_sos? (true), is_primary? (false)}` → 201 `{contact}`.
+- `PATCH /:id` any of `contact_name, contact_phone, relationship, notify_on_sos, is_primary` → `{contact}`.
+- `DELETE /:id` → `{deleted: true, id}`.
+- Rules: at most 5 (409 `CONTACT_LIMIT_REACHED`); a number once per user (409 `DUPLICATE_CONTACT`); not the user's own number (400, `fields.contact_phone`); unknown or someone else's id → 404 `CONTACT_NOT_FOUND`.
+- Primary = `priority_order` 1 (the table has no `is_primary` column). At most one, enforced by the partial unique index `uq_ec_one_primary` (migration 011). `priority_order` is server-managed: the first contact becomes primary; `is_primary: true` swaps with the old primary; deleting the primary promotes the next one. Writes lock the user row, so the count check can't race.
+
+### `POST /reports` (session)
+Body (strict; `media`/`media_urls` → 400 "Media upload is not supported"):
+```
+report_type  harassment|stalking|assault|robbery|theft|suspicious_activity|poor_lighting|
+             broken_cctv|unsafe_road|trafficking_suspicion|other
+lat, lng     Pune box, else 400 OUT_OF_BOUNDS
+severity     1–5 (default 3)
+occurred_at  ISO 8601, default now; > now + 60 s → 400; older than 365 days → 400
+description  ≤ 2000 (optional)      location_text ≤ 200 (optional)      is_anonymous (default false)
+```
+→ 201 `report {id, status pending, report_type, severity, description, lat, lng, location_text, location {id,name}|null (nearest seeded location ≤ 1 km), occurred_at, is_anonymous, created_at}`.
+Quota: **5 valid reports per user per hour** (Redis fixed window, key `quota:reports:create:{user_id}`, fails open if Redis is down) → 429 `RATE_LIMITED` with `Retry-After`. Also 20 POSTs/min per IP.
+
+### `GET /reports/recent` (public)
+Last 20 `verified` or `pending`, not fraud-flagged, newest first. Redis cache 30 s (cleared on every new report); `X-Cache`.
+```
+count, reports[] {id, report_type, severity, status, description (≤ ~140 chars, …), lat, lng (3 dp),
+                  area (seeded location name, else location_text), occurred_at, created_at}
+```
+No user ids, names or phone numbers.
+
+### `GET /reports?page=1&limit=20 (≤ 50)&status=` (city_admin, moderator, super_admin; else 403 `FORBIDDEN`)
+`page, limit, total, total_pages, status, reports[]` = the POST shape plus `ward_name, reporter_user_id, upvote_count, downvote_count, fraud_flagged, reviewed_at, moderation_note`. `reporter_user_id` is present for anonymous reports too (moderation only).

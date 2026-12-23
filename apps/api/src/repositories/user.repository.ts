@@ -13,7 +13,7 @@
 
 import { db } from '@/lib/db';
 import { UserModel } from '@/models/user.model';
-import { CreateUserInput, User, UserRow } from '@/types/user.types';
+import { CreateUserInput, PreferredLanguage, User, UserRow } from '@/types/user.types';
 
 /** Return the first row as a User, or null when there is none. */
 function firstOrNull(rows: UserRow[]): User | null {
@@ -80,10 +80,49 @@ async function recordLogin(userId: string): Promise<User> {
   return UserModel.fromRow(result.rows[0]);
 }
 
+/** Columns PATCH /users/me may change. emailHash null clears the email. */
+export interface ProfilePatch {
+  fullName?:          string;
+  preferredLanguage?: PreferredLanguage;
+  emailHash?:         string | null;
+}
+
+/**
+ * Update the user's own profile fields. Column names come from the fixed
+ * list below (never from input); every value is a bound parameter.
+ * Returns null when the user doesn't exist (or is soft-deleted).
+ */
+async function updateProfile(id: string, patch: ProfilePatch): Promise<User | null> {
+  const columns: Array<[keyof ProfilePatch, string]> = [
+    ['fullName',          'full_name'],
+    ['preferredLanguage', 'preferred_language'],
+    ['emailHash',         'email_hash'],
+  ];
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  for (const [key, column] of columns) {
+    if (patch[key] !== undefined) {
+      values.push(patch[key]);
+      sets.push(`${column} = $${values.length}`);
+    }
+  }
+  if (sets.length === 0) return findById(id);
+
+  values.push(id);
+  const result = await db.query<UserRow>(
+    `UPDATE users SET ${sets.join(', ')}
+      WHERE id = $${values.length} AND deleted_at IS NULL
+  RETURNING *`,
+    values,
+  );
+  return firstOrNull(result.rows);
+}
+
 export const userRepository = {
   findByPhone,
   findById,
   findByEmailHash,
   create,
   recordLogin,
+  updateProfile,
 } as const;

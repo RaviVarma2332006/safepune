@@ -42,6 +42,7 @@ import { redis } from '@/lib/redis';
 // rewritten and must not be imported from here until they compile.
 import authRoutes  from '@/routes/auth.routes';
 import usersRoutes from '@/routes/users.routes';
+import reportsRoutes from '@/routes/reports.routes';
 import mapsRoutes   from '@/routes/maps.routes';
 import scoresRoutes from '@/routes/scores.routes';
 
@@ -175,7 +176,7 @@ export function createApp(): Application {
   app.use('/api/v1/users',   usersRoutes);
   app.use('/api/v1/maps',    mapsRoutes);    // public reads (D4)
   app.use('/api/v1/scores',  scoresRoutes);  // public reads (D4)
-  // app.use('/api/v1/reports', reportsRoutes);
+  app.use('/api/v1/reports', reportsRoutes);
   // app.use('/api/v1/sos',     sosRoutes);
 
   // ── 10. 404 handler ─────────────────────────────────────────────────────
