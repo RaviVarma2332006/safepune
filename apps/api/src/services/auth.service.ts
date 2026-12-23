@@ -41,7 +41,8 @@
  * REDIS KEYS USED (all under the 'sp:' prefix applied by lib/redis.ts):
  *   otp:{phone}            — SHA-256 hash of current OTP, TTL 5 min
  *   otp:attempts:{phone}   — failed verification counter, TTL 15 min
- *   otp:requests:{phone}   — hourly request counter, TTL 1 hour
+ *   otp:requests:{phone}   — hourly request counter, fixed window (TTL set on the first request)
+ *   otp:cooldown:{phone}   — 60 s resend cooldown (SET NX EX)
  *
  * DATABASE TABLES USED DIRECTLY (not via repository — auth-specific):
  *   refresh_tokens (see migration 002_create_users.sql)
@@ -57,7 +58,10 @@ import { sns } from '@/lib/sns';
 import { authLogger } from '@/lib/logger';
 import { UserModel } from '@/models/user.model';
 import { userRepository } from '@/repositories/user.repository';
+import { refreshTokenRepository } from '@/repositories/refresh-token.repository';
+import { denyAccessToken, revokeAccessTokensBefore } from '@/lib/token-denylist';
 import {
+  JwtPayload,
   User,
   UserRole,
   PreferredLanguage,
@@ -91,6 +95,14 @@ export class OtpRateLimitError extends AuthServiceError {
   constructor() {
     super('Maximum 5 OTP requests per phone number per hour exceeded', 'RATE_LIMITED', 429);
     this.name = 'OtpRateLimitError';
+  }
+}
+
+/** An OTP was sent to this phone less than OTP_RESEND_COOLDOWN_SECONDS ago. */
+export class OtpCooldownError extends AuthServiceError {
+  constructor(public readonly retryAfter: number) {
+    super(`An OTP was just sent to this number. Wait ${retryAfter} s before requesting another.`, 'OTP_COOLDOWN', 429);
+    this.name = 'OtpCooldownError';
   }
 }
 
@@ -147,6 +159,19 @@ export class InvalidRefreshTokenError extends AuthServiceError {
  * This indicates the token was stolen and used by two parties — every
  * session for this user is revoked as a precaution.
  */
+/**
+ * The refresh token was rotated by a parallel request less than
+ * REFRESH_REUSE_GRACE_SECONDS ago (two tabs refreshing at once). A normal
+ * 401: nothing is revoked, and the client can simply retry its request
+ * because the winning response already set fresh cookies.
+ */
+export class RefreshRaceError extends AuthServiceError {
+  constructor() {
+    super('This refresh token was just rotated by another request. Retry with the new session.', 'REFRESH_RACE', 401);
+    this.name = 'RefreshRaceError';
+  }
+}
+
 export class TokenReuseError extends AuthServiceError {
   constructor() {
     super(
@@ -219,11 +244,18 @@ const OTP_REQUEST_WINDOW_SECONDS = 60 * 60; // 1 hour
 const OTP_MAX_REQUESTS_PER_WINDOW = 5;
 
 /**
- * Advisory cooldown communicated to the client UI (disable "resend" button).
- * Not separately enforced server-side — the hourly limit above is the
- * actual security control.
+ * Minimum gap between two OTP sends to one phone, enforced server-side
+ * (`otp:cooldown:{phone}`, SET NX EX) and shown by the client as the
+ * "resend" countdown. Requests refused by the cooldown don't count towards
+ * the hourly limit.
  */
 const OTP_RESEND_COOLDOWN_SECONDS = 60;
+
+/**
+ * A refresh token presented again within this many seconds of being ROTATED
+ * is treated as a concurrent refresh (RefreshRaceError), not as reuse.
+ */
+const REFRESH_REUSE_GRACE_SECONDS = 10;
 
 /** Google's token verification endpoint. No client secret required — this
  *  endpoint validates the token's signature and expiry using Google's own
@@ -308,26 +340,21 @@ export interface VerifyOtpResult extends TokenPair {
  * @param context Optional IP/User-Agent for the device_info audit column
  * @returns       { accessToken, refreshToken, expiresIn }
  */
-async function issueTokenPair(user: User, context: AuthContext = {}): Promise<TokenPair> {
+async function issueTokenPair(
+  user: User,
+  context: AuthContext = {},
+  runner?: Parameters<typeof refreshTokenRepository.insert>[1],
+): Promise<TokenPair> {
   const accessToken  = jwt.signAccessToken(user.id, user.role);
   const refreshToken = jwt.signRefreshToken(user.id, user.role);
-  const tokenHash    = jwt.hashToken(refreshToken);
 
-  const expiresAt = new Date(Date.now() + jwt.getRefreshTokenExpirySeconds() * 1000);
-
-  await db.query(
-    `
-    INSERT INTO refresh_tokens (user_id, token_hash, device_info, issued_from_ip, expires_at)
-    VALUES ($1, $2, $3, $4, $5)
-    `,
-    [
-      user.id,
-      tokenHash,
-      context.userAgent ? JSON.stringify({ userAgent: context.userAgent }) : null,
-      context.ip ?? null,
-      expiresAt,
-    ],
-  );
+  await refreshTokenRepository.insert({
+    userId:    user.id,
+    tokenHash: jwt.hashToken(refreshToken),
+    userAgent: context.userAgent ?? null,
+    ip:        context.ip ?? null,
+    expiresAt: new Date(Date.now() + jwt.getRefreshTokenExpirySeconds() * 1000),
+  }, runner);
 
   return {
     accessToken,
@@ -374,7 +401,14 @@ async function requestOtp(
     throw new AccountSuspendedError();
   }
 
-  // ── Enforce the hourly send limit ────────────────────────────────────────
+  // ── Resend cooldown (does not consume the hourly quota) ──────────────────
+  const cooldownKey = `otp:cooldown:${phone}`;
+  if (!(await redis.setNx(cooldownKey, '1', OTP_RESEND_COOLDOWN_SECONDS))) {
+    const left = await redis.ttl(cooldownKey);
+    throw new OtpCooldownError(left > 0 ? left : OTP_RESEND_COOLDOWN_SECONDS);
+  }
+
+  // ── Enforce the hourly send limit (fixed window from the first request) ──
   const requestCount = await redis.incr(`otp:requests:${phone}`, OTP_REQUEST_WINDOW_SECONDS);
   if (requestCount > OTP_MAX_REQUESTS_PER_WINDOW) {
     authLogger.warn(
@@ -406,7 +440,7 @@ async function requestOtp(
     );
     // Roll back the stored OTP so the user isn't locked into a code that
     // was never delivered, and doesn't burn their hourly quota silently.
-    await redis.del(`otp:${phone}`);
+    await redis.del(`otp:${phone}`, cooldownKey);
     throw new OtpSendFailedError((err as Error).message);
   }
 
@@ -542,15 +576,18 @@ async function verifyOtp(
  *
  * Implements one-time-use rotation with reuse detection:
  *   1. Verify the JWT signature/expiry/type (`type: 'refresh'`).
- *   2. Look up `jwt.hashToken(refreshToken)` in refresh_tokens.
- *   3. If the row doesn't exist or has expired → InvalidRefreshTokenError.
- *   4. If the row exists but `revoked_at IS NOT NULL` → this exact token was
- *      already used once before. That means it has been replayed — possibly
- *      stolen. ALL refresh tokens for this user are revoked immediately and
- *      TokenReuseError is thrown. The legitimate user will be logged out and
- *      must re-authenticate via OTP, which is the correct security response.
- *   5. Otherwise: mark the current row revoked (one-time use), issue a fresh
- *      pair, and persist the new refresh token's hash.
+ *   2. In one transaction: claim the row with
+ *      UPDATE ... SET revoked_at = NOW(), revoked_reason = 'rotated'
+ *      WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()
+ *      RETURNING, then insert the new pair. Of two concurrent requests with
+ *      the same token exactly one claims it.
+ *   3. Not claimed and unknown / expired → InvalidRefreshTokenError.
+ *   4. Not claimed because it was ROTATED less than 10 s ago (two tabs
+ *      refreshing at once) → RefreshRaceError (401 REFRESH_RACE); nothing
+ *      else is revoked.
+ *   5. Revoked earlier (or for another reason) → reuse: every refresh token
+ *      of the user is revoked, live access tokens are cut off
+ *      (lib/token-denylist.ts) and TokenReuseError is thrown.
  *
  * @param refreshToken Raw refresh JWT from the client (cookie or body)
  * @param context      Optional IP/User-Agent for the new refresh_tokens row
@@ -582,74 +619,59 @@ async function refreshAccessToken(
 
   const tokenHash = jwt.hashToken(refreshToken);
 
-  // ── Step 2: look up the persisted row ────────────────────────────────────
-  const result = await db.query<{
-    id:         string;
-    user_id:    string;
-    revoked_at: Date | null;
-    expires_at: Date;
-  }>(
-    `SELECT id, user_id, revoked_at, expires_at FROM refresh_tokens WHERE token_hash = $1`,
-    [tokenHash],
-  );
+  // ── Step 2: claim the token atomically and issue the new pair ────────────
+  // One UPDATE ... WHERE revoked_at IS NULL RETURNING decides the winner when
+  // two requests present the same token; the new row is inserted in the
+  // same transaction, so a failure leaves the old token usable.
+  const rotated = await db.transaction(async (client) => {
+    const claimed = await refreshTokenRepository.claimForRotation(client, tokenHash);
+    if (!claimed) return null;
 
-  const row = result.rows[0];
+    const user = await userRepository.findById(claimed.userId);
+    // Deleted user (cascade should have removed the row) or suspended: roll back.
+    if (!user) throw new InvalidRefreshTokenError();
+    if (!user.isActive) throw new AccountSuspendedError();
 
-  if (!row) {
-    // Hash not found at all — token was never issued by us, or the row was
-    // hard-deleted by the cleanup job after expiry. Either way, not a reuse
-    // event (we have no record to revoke against) — just invalid.
+    return { user, tokens: await issueTokenPair(user, context, client) };
+  });
+
+  if (rotated) {
+    authLogger.info({ userId: rotated.user.id, ip: context.ip }, 'Access token refreshed');
+    return rotated.tokens;
+  }
+
+  // ── Step 3: not claimable — find out why ─────────────────────────────────
+  const state = await refreshTokenRepository.findState(tokenHash, REFRESH_REUSE_GRACE_SECONDS);
+
+  if (!state) {
+    // Never issued by us, or hard-deleted after expiry: invalid, not reuse.
     authLogger.warn({ userId: payload.sub, ip: context.ip }, 'Refresh rejected — token hash not found');
     throw new InvalidRefreshTokenError();
   }
 
-  // ── Step 3/4: reuse detection ─────────────────────────────────────────────
-  if (row.revoked_at !== null) {
-    // This exact token was already consumed once. Presenting it again means
-    // either the legitimate client retried after a network blip and lost the
-    // new token (rare, but the safe response is the same either way: revoke
-    // everything and force re-authentication) or the token was stolen.
-    authLogger.error(
-      { userId: row.user_id, tokenId: row.id, ip: context.ip },
-      'Refresh token reuse detected — revoking all sessions for user',
-    );
-
-    await db.query(
-      `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`,
-      [row.user_id],
-    );
-
-    throw new TokenReuseError();
-  }
-
-  if (row.expires_at <= new Date()) {
+  if (!state.revoked) {
+    // Live row that could not be claimed: it has expired.
     throw new InvalidRefreshTokenError();
   }
 
-  // ── Step 5: re-fetch the user (role may have changed since token issuance) ─
-  const user = await userRepository.findById(row.user_id);
-
-  if (!user) {
-    // User was hard-deleted (past the 30-day soft-delete retention window)
-    // but their refresh token row survived — should not normally happen
-    // since refresh_tokens has ON DELETE CASCADE, but fail safe regardless.
-    throw new InvalidRefreshTokenError();
+  if (state.inGrace) {
+    // Rotated by a parallel request moments ago (two tabs refreshing at
+    // once). Not an attack: plain 401, and the other sessions stay alive.
+    authLogger.info({ userId: state.userId, ip: context.ip }, 'Refresh lost a race with a parallel refresh');
+    throw new RefreshRaceError();
   }
 
-  if (!user.isActive) {
-    throw new AccountSuspendedError();
-  }
-
-  // ── Rotate: revoke the old row, issue a new pair ─────────────────────────
-  await db.transaction(async (client) => {
-    await client.query(`UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = $1`, [row.id]);
-  });
-
-  const tokens = await issueTokenPair(user, context);
-
-  authLogger.info({ userId: user.id, ip: context.ip }, 'Access token refreshed');
-
-  return tokens;
+  // ── Step 4: reuse outside the grace window ───────────────────────────────
+  // This token was already consumed (or revoked). Presenting it again means
+  // it was stolen, or a client lost the rotated token; either way revoke
+  // every session (refresh tokens and live access tokens) and force a login.
+  authLogger.error(
+    { userId: state.userId, tokenId: state.id, reason: state.revokedReason, ip: context.ip },
+    'Refresh token reuse detected — revoking all sessions for user',
+  );
+  await refreshTokenRepository.revokeAllForUser(state.userId, 'reuse');
+  await revokeAccessTokensBefore(state.userId);
+  throw new TokenReuseError();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -682,36 +704,25 @@ async function logout(
   userId: string,
   refreshToken: string | null,
   allDevices: boolean,
+  accessToken?: Pick<JwtPayload, 'jti' | 'exp'>,
 ): Promise<void> {
+  // The access token used for this request dies now, not in up to 15 min.
+  if (accessToken) await denyAccessToken(accessToken);
+
   if (allDevices) {
-    const result = await db.query(
-      `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`,
-      [userId],
-    );
-    authLogger.info(
-      { userId, revokedCount: result.rowCount },
-      'Logged out — all sessions revoked',
-    );
+    const revokedCount = await refreshTokenRepository.revokeAllForUser(userId, 'logout');
+    await revokeAccessTokensBefore(userId);
+    authLogger.info({ userId, revokedCount }, 'Logged out — all sessions revoked');
     return;
   }
 
   if (!refreshToken) {
-    // Nothing to revoke — the access token will simply expire naturally.
-    authLogger.info({ userId }, 'Logout called without a refresh token — no-op');
+    authLogger.info({ userId }, 'Logout called without a refresh token — access token denied only');
     return;
   }
 
-  const tokenHash = jwt.hashToken(refreshToken);
-
-  const result = await db.query(
-    `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND token_hash = $2 AND revoked_at IS NULL`,
-    [userId, tokenHash],
-  );
-
-  authLogger.info(
-    { userId, revoked: result.rowCount === 1 },
-    'Logged out — current session revoked',
-  );
+  const revoked = await refreshTokenRepository.revokeOne(userId, jwt.hashToken(refreshToken), 'logout');
+  authLogger.info({ userId, revoked }, 'Logged out — current session revoked');
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

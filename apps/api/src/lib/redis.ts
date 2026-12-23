@@ -247,9 +247,20 @@ async function ttl(key: string): Promise<number> {
   }
 }
 
+// INCR, then EXPIRE only when this INCR created the counter (or the key has
+// somehow lost its TTL). One Lua script, so it is atomic. A plain
+// INCR + EXPIRE pipeline restarts the window on every call: a user who keeps
+// retrying would never get out of a lockout.
+const INCR_FIXED_WINDOW = `
+local v = redis.call('INCR', KEYS[1])
+if v == 1 or redis.call('TTL', KEYS[1]) < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+return v`;
+
 /**
- * Atomically increment a counter and set its TTL if this is the first increment.
- * Used by the Redis-backed rate limiter.
+ * Atomically increment a fixed-window counter: the TTL is set only when the
+ * counter is created, so the window never slides.
  *
  * @param key     Redis key for the counter
  * @param ttlSecs TTL applied only when counter is created (value was 0)
@@ -261,20 +272,26 @@ async function ttl(key: string): Promise<number> {
  */
 async function incr(key: string, ttlSecs: number): Promise<number> {
   try {
-    const pipeline = client.pipeline();
-    pipeline.incr(key);
-    pipeline.expire(key, ttlSecs);
-    const results = await pipeline.exec();
-
-    // pipeline.exec() returns [[err, value], ...] for each command
-    if (results === null) return 0;
-    const [incrErr, incrVal] = results[0]!;
-    if (incrErr) throw incrErr;
-    return incrVal as number;
-
+    // ioredis applies keyPrefix to KEYS passed to eval.
+    const v = await client.eval(INCR_FIXED_WINDOW, 1, key, String(ttlSecs));
+    return Number(v);
   } catch (err) {
     console.error(`[redis] incr("${key}") failed:`, (err as Error).message);
     return 0; // Return 0 so rate limiting fails open (allows the request)
+  }
+}
+
+/**
+ * SET key value EX ttl NX: true when the key was created, false when it
+ * already existed. Used for cooldowns. Fails open (true) if Redis is down,
+ * like incr().
+ */
+async function setNx(key: string, value: string, ttlSecs: number): Promise<boolean> {
+  try {
+    return (await client.set(key, value, 'EX', ttlSecs, 'NX')) === 'OK';
+  } catch (err) {
+    console.error(`[redis] setNx("${key}") failed:`, (err as Error).message);
+    return true;
   }
 }
 
@@ -379,6 +396,7 @@ export const redis = {
   expire,
   ttl,
   incr,
+  setNx,
   deletePattern,
   checkConnection,
   closeConnection,

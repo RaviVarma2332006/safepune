@@ -38,6 +38,7 @@ import { jwt, AuthTokenError } from '@/lib/jwt';
 import { JwtPayload, UserRole } from '@/types/user.types';
 import { UserModel } from '@/models/user.model';
 import { authLogger } from '@/lib/logger';
+import { isAccessTokenRevoked } from '@/lib/token-denylist';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — TYPE AUGMENTATION
@@ -145,7 +146,7 @@ function sendAuthError(req: Request, res: Response, err: AuthTokenError): void {
  *   const userId = req.user!.sub; // guaranteed present
  * });
  */
-export function authenticate(req: Request, res: Response, next: NextFunction): void {
+export async function authenticate(req: Request, res: Response, next: NextFunction): Promise<void> {
   const token = extractToken(req);
 
   if (!token) {
@@ -155,9 +156,9 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
     return;
   }
 
+  let payload: JwtPayload;
   try {
-    req.user = jwt.verifyAccessToken(token);
-    next();
+    payload = jwt.verifyAccessToken(token);
   } catch (err) {
     if (err instanceof AuthTokenError) {
       sendAuthError(req, res, err);
@@ -165,7 +166,19 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
     }
     // Unexpected error shape — let the global error handler deal with it
     next(err);
+    return;
   }
+
+  // Logged out (this device or all devices) → the token is dead before its exp.
+  if (await isAccessTokenRevoked(payload)) {
+    sendAuthError(req, res, new (class extends AuthTokenError {
+      constructor() { super('This session has been logged out', 'TOKEN_REVOKED'); }
+    })());
+    return;
+  }
+
+  req.user = payload;
+  next();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -192,7 +205,7 @@ export function authenticate(req: Request, res: Response, next: NextFunction): v
  * // In the controller:
  * const reporterUserId = req.user?.sub ?? null;
  */
-export function optionalAuthenticate(req: Request, _res: Response, next: NextFunction): void {
+export async function optionalAuthenticate(req: Request, _res: Response, next: NextFunction): Promise<void> {
   const token = extractToken(req);
 
   if (!token) {
@@ -201,7 +214,9 @@ export function optionalAuthenticate(req: Request, _res: Response, next: NextFun
   }
 
   try {
-    req.user = jwt.verifyAccessToken(token);
+    const payload = jwt.verifyAccessToken(token);
+    // A logged-out token is ignored like any other invalid one.
+    if (!(await isAccessTokenRevoked(payload))) req.user = payload;
   } catch (err) {
     if (err instanceof AuthTokenError) {
       // Log at debug level — this is an expected condition on optional-auth

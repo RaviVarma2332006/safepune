@@ -32,6 +32,7 @@ import cookieParser from 'cookie-parser';
 import { v4 as uuidv4 } from 'uuid';
 
 import { env } from '@/lib/env';
+import { createErrorHandler } from '@/middleware/error-handler';
 import { httpLogger } from '@/lib/logger';
 import { db, correlationStore } from '@/lib/db';
 import { redis } from '@/lib/redis';
@@ -196,36 +197,7 @@ export function createApp(): Application {
   // Must have 4 parameters — Express identifies it as an error handler by arity
   // `type` is set by body-parser, e.g. 'entity.parse.failed' for malformed JSON.
   // `fields` is set by ApiError for VALIDATION_ERROR (lib/errors.ts).
-  app.use((err: Error & { status?: number; code?: string; type?: string; fields?: Record<string, string> }, req: Request, res: Response, _next: NextFunction) => {
-    const correlationId = req.correlationId;
-    const status        = err.status ?? 500;
-    const isServerError = status >= 500;
-
-    if (isServerError) {
-      // Log full stack trace for 5xx errors
-      (async () => {
-        const { logger } = await import('@/lib/logger');
-        logger.error({ err, correlationId, path: req.path }, 'Unhandled server error');
-      })();
-    }
-
-    res.status(status).json({
-      success: false,
-      error: {
-        code:           err.code
-          ?? (err.type === 'entity.parse.failed' ? 'INVALID_JSON' : undefined)
-          ?? (isServerError ? 'SERVER_ERROR' : 'CLIENT_ERROR'),
-        message:        isServerError && env.NODE_ENV === 'production'
-          ? 'An unexpected error occurred. Our team has been notified.'
-          : err.message,
-        ...(err.fields && !isServerError ? { fields: err.fields } : {}),
-        correlationId,
-        ...(env.NODE_ENV !== 'production' && isServerError
-          ? { stack: err.stack }
-          : {}),
-      },
-    });
-  });
+  app.use(createErrorHandler(env.NODE_ENV));
 
   return app;
 }

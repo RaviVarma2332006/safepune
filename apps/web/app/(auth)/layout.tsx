@@ -18,6 +18,8 @@ import BottomNav from '@/components/nav/BottomNav';
 import MapCanvas from '@/components/map/MapCanvas';
 
 import { useAuthStore }                   from '@/stores/auth-store';
+import { isProtectedPath, loginUrl }       from '@/lib/access';
+import { clearSessionHint }                from '@/lib/auth-session';
 import { useMapStore }                    from '@/stores/map-store';
 import { useSosIsActive, prefetchBatteryLevel } from '@/stores/sos-store';
 import { useWatchPosition }               from '@/hooks/useGeolocation';
@@ -130,16 +132,19 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
       .finally(() => setHydrated(true));
   }, [initializeAuth]);
 
-  // Only redirect if NEXT_PUBLIC_REQUIRE_AUTH=true
+  // Page-level guard for protected pages (/sos, /profile; every page when
+  // NEXT_PUBLIC_REQUIRE_AUTH=true). middleware.ts already redirects when
+  // there is no session signal; this catches a stale signal once the API
+  // has said "logged out". expired=1 stops middleware bouncing /login back.
+  const pathname  = usePathname();
+  const initError = useAuthStore((s) => s.initError);
   useEffect(() => {
-    if (!hydrated || isAuthLoading) return;
-    if (process.env.NEXT_PUBLIC_REQUIRE_AUTH === 'true' && !isAuthenticated) {
-      const returnTo = encodeURIComponent(
-        window.location.pathname + window.location.search
-      );
-      router.replace(`/login?returnTo=${returnTo}`);
-    }
-  }, [hydrated, isAuthLoading, isAuthenticated, router]);
+    if (!hydrated || isAuthLoading || isAuthenticated) return;
+    if (initError) return;   // API unreachable: don't log the user out over a network error
+    if (!isProtectedPath(pathname)) return;
+    clearSessionHint();
+    router.replace(loginUrl(pathname + window.location.search, true));
+  }, [hydrated, isAuthLoading, isAuthenticated, initError, pathname, router]);
 
   useEffect(() => {
     prefetchBatteryLevel().catch(() => {});

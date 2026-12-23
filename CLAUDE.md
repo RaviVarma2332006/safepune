@@ -4,6 +4,7 @@ Monorepo: npm workspaces + turbo. `apps/api` (Express + TypeScript, PostgreSQL/P
 
 ## Environment
 - Windows (Git Bash / PowerShell). Always quote paths containing `(auth)` or `[id]`, e.g. `"apps/web/app/(auth)/location/[id]/page.tsx"`.
+- Page access: only `/sos` and `/profile` are protected (`apps/web/lib/access.ts`, used by `middleware.ts` and the `(auth)` layout guard; session signal = `access_token` cookie or the `sp_session=1` marker). Don't lock the public map pages (`/dashboard`, `/search`, `/routes`, `/heatmap`, `/location/*`, `/report`).
 - Restart dev servers after any `.env` / `.env.local` change (`NEXT_PUBLIC_*` values are inlined at build time).
 - Never run `npm run build` for the web app while its dev server is up (it overwrites `.next`). Build into another folder: `NEXT_DIST_DIR=.next-build npm run build -w safepune-web`. Before starting any server, check who listens on :5000 / :3000 and reuse the running one.
 - Env files are git-ignored. Variable names are documented in `apps/api/.env.example` and `apps/web/.env.example`; keep them in step with `apps/api/src/lib/env.ts` and the `process.env.*` reads in `apps/web`.

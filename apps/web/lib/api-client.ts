@@ -58,6 +58,7 @@ import axios, {
   type InternalAxiosRequestConfig,
 } from 'axios';
 
+import { loginUrl } from '@/lib/access';
 import { camelizeKeys, isConvertible, snakeizeKeys } from '@/lib/case';
 import {
   clearSessionHint,
@@ -157,6 +158,16 @@ function refreshAccessToken(): Promise<void> {
     })
     .then(() => {
       markSessionActive();
+    })
+    .catch((err: unknown) => {
+      // Another tab rotated the same refresh token a moment earlier (API
+      // grace window): its response already set fresh cookies in this
+      // browser, so this is a success for us, not a dead session.
+      if (axios.isAxiosError(err) && (err.response?.data as ApiResponse | undefined)?.error?.code === 'REFRESH_RACE') {
+        markSessionActive();
+        return;
+      }
+      throw err;
     })
     .finally(() => {
       refreshPromise = null;
@@ -301,7 +312,8 @@ function handleSessionExpired(): void {
 
   if (typeof window === 'undefined') return;
   if (isPublicPath(window.location.pathname)) return;
-  redirectToLogin();
+  // expired=1 tells middleware.ts not to bounce /login back on a stale cookie.
+  redirectToLogin(true);
 }
 
 function isWriteRequest(config: AxiosRequestConfig): boolean {
@@ -310,11 +322,11 @@ function isWriteRequest(config: AxiosRequestConfig): boolean {
 }
 
 /** Go to /login and come back to the current page afterwards (never loops from /login). */
-function redirectToLogin(): void {
+function redirectToLogin(expired = false): void {
   if (typeof window === 'undefined') return;
   const { pathname, search } = window.location;
   if (pathname === '/login') return;
-  window.location.href = `/login?returnTo=${encodeURIComponent(pathname + search)}`;
+  window.location.href = loginUrl(pathname + search, expired);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

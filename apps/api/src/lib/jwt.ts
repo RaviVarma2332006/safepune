@@ -284,6 +284,7 @@ function verifyToken(token: string, expectedType: 'access' | 'refresh'): JwtPayl
     type: decoded.type as 'access' | 'refresh',
     iat:  decoded.iat as number,
     exp:  decoded.exp as number,
+    ...(typeof decoded.jti === 'string' ? { jti: decoded.jti } : {}),
   };
 }
 

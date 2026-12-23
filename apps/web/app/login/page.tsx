@@ -189,7 +189,10 @@ function PhoneStep({ onSuccess }: PhoneStepProps) {
       await apiPost<RequestOtpResponse>('/auth/request-otp', { phone: `+91${cleaned}` });
       onSuccess(`+91${cleaned}`);
     } catch (err) {
-      if (isApiError(err, 'RATE_LIMITED')) {
+      if (isApiError(err, 'OTP_COOLDOWN')) {
+        // An OTP was sent less than a minute ago and is still valid: go and enter it.
+        onSuccess(`+91${cleaned}`);
+      } else if (isApiError(err, 'RATE_LIMITED')) {
         setError('Too many OTP requests. Please wait an hour before trying again.');
       } else if (isApiError(err, 'ACCOUNT_SUSPENDED')) {
         setError('This account has been suspended. Contact support if you believe this is an error.');

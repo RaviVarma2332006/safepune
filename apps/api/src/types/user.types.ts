@@ -101,6 +101,7 @@ export interface JwtPayload {
   type:  'access' | 'refresh';
   iat:   number;           // Issued at (Unix epoch)
   exp:   number;           // Expires at (Unix epoch)
+  jti?:  string;           // Token ID (access-token denylist on logout)
 }
 
 /**

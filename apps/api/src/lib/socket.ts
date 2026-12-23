@@ -36,6 +36,7 @@ import { ApiError } from '@/lib/errors';
 import { jwt, AuthTokenError } from '@/lib/jwt';
 import { sosLogger } from '@/lib/logger';
 import { redis } from '@/lib/redis';
+import { isAccessTokenRevoked } from '@/lib/token-denylist';
 import { setBroadcastServer, sosRoom } from '@/lib/sos-broadcast';
 import { toSocketAlert, toSocketPing } from '@/models/sos.model';
 import { SocketJoinSchema, SocketPingSchema } from '@/schemas/sos.schema';
@@ -93,14 +94,25 @@ function authenticateSocket(socket: Socket, next: (err?: Error) => void): void {
     next(authError('UNAUTHENTICATED', 'Log in first: no access_token cookie or auth.token in the handshake'));
     return;
   }
+  let payload: JwtPayload;
   try {
-    (socket as SosSocket).data.user = jwt.verifyAccessToken(token);
-    next();
+    payload = jwt.verifyAccessToken(token);
   } catch (err) {
     const code = err instanceof AuthTokenError ? err.code : 'INVALID_TOKEN';
     sosLogger.warn({ socketId: socket.id, code }, 'socket rejected: bad access token');
     next(authError(code, 'Access token is invalid or expired'));
+    return;
   }
+  // Logged-out tokens (lib/token-denylist.ts) can't open a socket either.
+  void isAccessTokenRevoked(payload).then((revoked) => {
+    if (revoked) {
+      sosLogger.warn({ socketId: socket.id }, 'socket rejected: access token revoked');
+      next(authError('TOKEN_REVOKED', 'This session has been logged out'));
+      return;
+    }
+    (socket as SosSocket).data.user = payload;
+    next();
+  });
 }
 
 // ── Handlers ─────────────────────────────────────────────────────────────────

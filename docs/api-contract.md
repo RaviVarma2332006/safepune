@@ -254,7 +254,7 @@ Request and response fields are given in **wire (snake)** form. "Casing OK?" com
 | D1 | Backend stays snake_case. `lib/api-client.ts` converts request bodies and params camel→snake and response `data` snake→camel (`lib/case.ts`). Keys already camelCase (the auth `user` object) pass through; **`toProfile` is not changed**. | done |
 | D2 | Socket auth reads the `access_token` cookie from the handshake (`auth.token` still accepted for tools). Unauthenticated connects are rejected with `connect_error` `UNAUTHENTICATED` / the token error code. See section 11. | done |
 | D3 | **Overridden by the owner:** no snapping. The score is computed live for any point from `crime_records` and `user_reports` within 1 km (PostGIS `ST_DWithin` on geography), plus the nearest police station and hospital. The stored `safety_scores` row of the nearest location (≤ 2 km) is only a fallback when nothing is recorded nearby, and is marked `data_basis.source = "stored_fallback"`. A single `GET /scores` handles both `lat,lng` and `location_id`. | done |
-| D4 | Scores, alternatives and routes are public. `/users/*`, `/sos/*` and `POST /reports` need a session. While `NEXT_PUBLIC_REQUIRE_AUTH≠true`, a dead session never redirects from `/`, `/login`, `/dashboard`, `/search`, `/routes`, `/heatmap` or `/location/*` (`lib/auth-session.ts`). | client side done |
+| D4 | Scores, alternatives and routes are public. `/users/*`, `/sos/*` and `POST /reports` need a session. Pages: only `/sos` and `/profile` are protected (middleware + page guard, section 13); every `(auth)` page when `NEXT_PUBLIC_REQUIRE_AUTH=true`. | done |
 | D5 | Next.js `/api/auth/{callback,logout}` removed; the client refreshes directly at `${API}/v1/auth/refresh`. | done |
 | D6 | Socket payloads stay camelCase. | done |
 | D7 | New users land on `returnTo` or `/dashboard` (no `/onboarding`). | done |
@@ -494,3 +494,51 @@ How it works:
 4. **Providers.** `ROUTING_PROVIDER`:
    - `osm` (default): `VALHALLA_URL`, public `valhalla1.openstreetmap.de`. Costing: pedestrian, motor_scooter or auto. Calls use `alternates: 2`, the `GEOCODER_USER_AGENT` User-Agent and an 8 s timeout, and start at least 1 s apart per API process. Failed calls are not retried.
    - `google`: Routes API `computeRoutes`, using `GOOGLE_ROUTES_URL`, `GOOGLE_MAPS_SERVER_KEY` and a field mask, with `computeAlternativeRoutes`.
+
+## 13. Page access, session marker and auth hardening (2026-12-23)
+
+**Who sees what.** Public: `/`, `/login`, `/dashboard`, `/search`, `/routes`, `/heatmap`, `/location/*`, `/report` (the form works logged out; submitting asks for a login). Protected: `/sos`, `/profile`. With `NEXT_PUBLIC_REQUIRE_AUTH=true`, every `(auth)` page is protected. The rules live in `apps/web/lib/access.ts` and are shared by the middleware and the browser.
+
+**Session signal.** `access_token` (API, httpOnly, `Path=/`, 15 min) reaches Next pages on localhost because cookies are host-scoped. `refresh_token` (`Path=/api/v1/auth`) never does, so the client also keeps a marker cookie: `sp_session=1; Path=/; SameSite=Lax; Max-Age=604800` (+`Secure` on https). It holds no token.
+
+| Event | Marker |
+|---|---|
+| verify-otp / google / refresh succeed | set (renewed for 7 days) |
+| logout, failed refresh, `/users/me` 401 | cleared |
+
+**`middleware.ts` (Edge, no JWT verification).** "Has session" = `access_token` cookie OR `sp_session=1`.
+
+| Request | Has session | Result |
+|---|---|---|
+| protected page | no | 307 → `/login?returnTo=<path+query>` |
+| protected page | yes | page loads; the API decides (see below) |
+| `/login` | yes, no `expired=1` | 307 → `returnTo` (sanitised, same-site paths only) or `/dashboard` |
+| `/login?…&expired=1` | any | login page (never bounced) |
+| public page, `/api/*`, `_next/*`, `sw.js`, `manifest.json`, `icons/*`, files with an extension | any | untouched |
+
+**Stale signal.** Example: the marker is set, but the refresh token is dead or missing.
+1. The protected page loads and gets 401 from `/users/me`.
+2. One refresh is attempted and fails. The API clears both auth cookies on any failed refresh except `REFRESH_RACE`.
+3. The client clears the marker and does one full navigation to `/login?returnTo=…&expired=1`.
+
+Measured: 2 document loads, 0 HTTP redirects, stable for 20 s. The api-client never retries a request more than once after a refresh. A failed refresh redirects only from protected pages.
+
+**Refresh rotation (`POST /auth/refresh`).**
+- The token is claimed atomically with `UPDATE refresh_tokens SET revoked_at = NOW(), revoked_reason = 'rotated' WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW() RETURNING`. The new pair is inserted in the same transaction, so of two concurrent calls exactly one wins.
+- The loser, if the token was rotated less than 10 s ago, gets **401 `REFRESH_RACE`**. Nothing is revoked and its cookies are left alone. The web client treats this as success, because the winner already set cookies in the same browser, and replays its request.
+- Any other revoked token (rotated earlier, or revoked by logout) gets **401 `TOKEN_REUSE`**. Every refresh token is revoked, live access tokens are cut off, and cookies are cleared.
+- Migration 013 adds `refresh_tokens.revoked_reason` (`rotated | logout | reuse | admin`).
+
+**Logout kills the access token.**
+- `auth:denylist:{jti}` has TTL = the token's remaining lifetime.
+- Logout of all devices and token reuse also set `auth:revoked-before:{user_id}` (TTL 15 min).
+- `authenticate`, `optionalAuthenticate` and the socket handshake check both keys. A denied token gets 401 `TOKEN_REVOKED`. The check fails open if Redis is down.
+
+**OTP limits.**
+- `otp:requests:{phone}` is a fixed 1-hour window: the TTL is set only when the counter is created (Lua INCR). The limit is 5 per hour, error `RATE_LIMITED`.
+- `otp:cooldown:{phone}` (SET NX EX 60): a send within 60 s gets **429 `OTP_COOLDOWN`** with a `Retry-After` header and isn't counted. The login page then moves to the OTP step, because the earlier code is still valid.
+
+**Error envelope.**
+- `stack` appears only when `NODE_ENV=development`.
+- Errors the app didn't raise itself (DB/driver errors, Axios errors, bugs) always return 500 `SERVER_ERROR` with a generic message. In development their stack holds only the `at …` frames, so DB messages quoting user input never reach the client.
+- `apps/api/src/middleware/error-handler.ts` has tests.

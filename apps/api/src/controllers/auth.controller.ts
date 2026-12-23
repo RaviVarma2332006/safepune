@@ -49,7 +49,7 @@ import { ZodError } from 'zod';
 import { env } from '@/lib/env';
 import { jwt } from '@/lib/jwt';
 import { UserModel } from '@/models/user.model';
-import { authService, AuthContext, TokenPair } from '@/services/auth.service';
+import { authService, AuthContext, AuthServiceError, OtpCooldownError, TokenPair } from '@/services/auth.service';
 import {
   RequestOtpSchema,
   VerifyOtpSchema,
@@ -208,7 +208,14 @@ export async function requestOtp(req: Request, res: Response): Promise<void> {
   }
 
   const { phone } = parsed.data;
-  const { expiresIn, retryAfter } = await authService.requestOtp(phone, buildContext(req));
+  let sent: { expiresIn: number; retryAfter: number };
+  try {
+    sent = await authService.requestOtp(phone, buildContext(req));
+  } catch (err) {
+    if (err instanceof OtpCooldownError) res.setHeader('Retry-After', String(err.retryAfter));
+    throw err;
+  }
+  const { expiresIn, retryAfter } = sent;
 
   res.status(200).json({
     success: true,
@@ -340,11 +347,14 @@ export async function refresh(req: Request, res: Response): Promise<void> {
       },
     });
   } catch (err) {
-    // TOKEN_REUSE means every session for this user — including the one
-    // making this very request — has just been revoked server-side.
-    // Clear the now-dead cookies on the client too, so the browser doesn't
-    // keep retrying with a token that can never succeed again.
-    if (err instanceof Error && (err as { code?: string }).code === 'TOKEN_REUSE') {
+    // A refresh that failed for good (invalid, expired, reused, suspended)
+    // leaves dead cookies behind: clear them, so the browser stops sending a
+    // session that can never work again (and middleware.ts stops seeing an
+    // access_token cookie). Exception: REFRESH_RACE. A parallel request
+    // won the rotation and its response set fresh cookies; clearing here
+    // could wipe them if this response arrives last.
+    const code = (err as { code?: string }).code;
+    if (err instanceof AuthServiceError && code !== 'REFRESH_RACE') {
       clearAuthCookies(res);
     }
     throw err; // Re-throw — global error handler writes the envelope
@@ -399,7 +409,7 @@ export async function logout(req: Request, res: Response): Promise<void> {
 
   const refreshToken = cookieToken ?? bodyToken ?? null;
 
-  await authService.logout(userId, refreshToken, allDevices);
+  await authService.logout(userId, refreshToken, allDevices, req.user);
 
   clearAuthCookies(res);
 
