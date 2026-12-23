@@ -10,12 +10,26 @@
  * FLOWS IMPLEMENTED:
  *   1. requestOtp        — generate + send a 6-digit OTP via SMS
  *   2. verifyOtp         — verify OTP, create/login user, issue JWT pair
+ *   1b. requestEmailOtp  — the same for an email address (lib/mailer.ts)
+ *   2b. verifyEmailOtp   — verify the email OTP, create/login user by email
+ *       consumeEmailOtp  — check an email OTP without logging in (adding an
+ *                          email to an existing profile, users.service)
  *   3. refreshAccessToken— rotate refresh token, detect reuse attacks
  *   4. logout            — revoke one or all refresh tokens for a user
  *   5. verifyGoogleToken — secondary login for users who already have an
  *                          account (links by email hash; does not create
- *                          new accounts, since users.phone is NOT NULL
- *                          and Google does not provide a phone number)
+ *                          new accounts)
+ *
+ * Phone and email OTPs share one implementation (issueOtp / redeemOtp):
+ * 6 digits, 5-minute validity, 60 s resend cooldown, 5 sends per hour per
+ * phone / address (fixed window), 5 wrong codes → 15-minute lockout, and a
+ * correct code is consumed atomically (redis.deleteIfEquals), so two
+ * concurrent verifications of one code can't both succeed.
+ *
+ * NO ACCOUNT ENUMERATION (email): request-email-otp does not look the address
+ * up at all; its answers (sent / cooldown / hourly limit) depend only on the
+ * address's own Redis counters. Whether an account exists (or is suspended)
+ * is only revealed after a correct code, i.e. to whoever reads that inbox.
  *
  * EXTERNAL DEPENDENCIES (must exist with these exact signatures):
  *
@@ -43,6 +57,9 @@
  *   otp:attempts:{phone}   — failed verification counter, TTL 15 min
  *   otp:requests:{phone}   — hourly request counter, fixed window (TTL set on the first request)
  *   otp:cooldown:{phone}   — 60 s resend cooldown (SET NX EX)
+ *   otp:email:{h}, otp:attempts:email:{h}, otp:requests:email:{h},
+ *   otp:cooldown:email:{h} — the same for an email, h = sha256(lowercased
+ *                            address), so no address appears in key names
  *
  * DATABASE TABLES USED DIRECTLY (not via repository — auth-specific):
  *   refresh_tokens (see migration 002_create_users.sql)
@@ -55,9 +72,10 @@ import { db } from '@/lib/db';
 import { redis } from '@/lib/redis';
 import { jwt, AuthTokenError } from '@/lib/jwt';
 import { sns } from '@/lib/sns';
+import { mailer } from '@/lib/mailer';
 import { authLogger } from '@/lib/logger';
 import { UserModel } from '@/models/user.model';
-import { userRepository } from '@/repositories/user.repository';
+import { isEmailTaken, userRepository } from '@/repositories/user.repository';
 import { refreshTokenRepository } from '@/repositories/refresh-token.repository';
 import { denyAccessToken, revokeAccessTokensBefore } from '@/lib/token-denylist';
 import {
@@ -90,28 +108,37 @@ export class AuthServiceError extends Error {
   }
 }
 
-/** Phone has exceeded 5 OTP requests in the last hour. */
+/** What an OTP was sent to, for error messages: never the value itself. */
+export type OtpTarget = 'phone' | 'email';
+const TARGET_NOUN: Record<OtpTarget, string> = { phone: 'phone number', email: 'email address' };
+
+/** The phone / address has used its 5 OTP sends for this hour. */
 export class OtpRateLimitError extends AuthServiceError {
-  constructor() {
-    super('Maximum 5 OTP requests per phone number per hour exceeded', 'RATE_LIMITED', 429);
+  constructor(target: OtpTarget = 'phone') {
+    super(`Maximum 5 OTP requests per ${TARGET_NOUN[target]} per hour exceeded`, 'RATE_LIMITED', 429);
     this.name = 'OtpRateLimitError';
   }
 }
 
-/** An OTP was sent to this phone less than OTP_RESEND_COOLDOWN_SECONDS ago. */
+/** An OTP was sent to this phone / address less than OTP_RESEND_COOLDOWN_SECONDS ago. */
 export class OtpCooldownError extends AuthServiceError {
-  constructor(public readonly retryAfter: number) {
-    super(`An OTP was just sent to this number. Wait ${retryAfter} s before requesting another.`, 'OTP_COOLDOWN', 429);
+  constructor(public readonly retryAfter: number, target: OtpTarget = 'phone') {
+    super(
+      `An OTP was just sent to this ${target === 'phone' ? 'number' : 'address'}. Wait ${retryAfter} s before requesting another.`,
+      'OTP_COOLDOWN',
+      429,
+    );
     this.name = 'OtpCooldownError';
   }
 }
 
-/** The downstream SMS provider (AWS SNS) failed to deliver the OTP. */
+/** The SMS provider (AWS SNS) or the mail provider failed to deliver the OTP. */
 export class OtpSendFailedError extends AuthServiceError {
-  constructor(cause?: string) {
+  constructor(cause?: string, target: OtpTarget = 'phone') {
+    const what = target === 'phone' ? 'SMS' : 'email';
     super(
-      cause ? `Failed to send OTP SMS: ${cause}` : 'Failed to send OTP SMS',
-      'SMS_FAILED',
+      cause ? `Failed to send OTP ${what}: ${cause}` : `Failed to send OTP ${what}`,
+      target === 'phone' ? 'SMS_FAILED' : 'EMAIL_FAILED',
       503,
     );
     this.name = 'OtpSendFailedError';
@@ -134,11 +161,11 @@ export class InvalidOtpError extends AuthServiceError {
   }
 }
 
-/** 5 incorrect OTP attempts — phone locked for 15 minutes. */
+/** 5 incorrect OTP attempts — phone / address locked for 15 minutes. */
 export class TooManyOtpAttemptsError extends AuthServiceError {
-  constructor() {
+  constructor(target: OtpTarget = 'phone') {
     super(
-      'Too many incorrect attempts. This phone number is locked for 15 minutes.',
+      `Too many incorrect attempts. This ${TARGET_NOUN[target]} is locked for 15 minutes.`,
       'TOO_MANY_ATTEMPTS',
       429,
     );
@@ -205,14 +232,13 @@ export class InvalidGoogleTokenError extends AuthServiceError {
 
 /**
  * Google sign-in succeeded but no SafePune account exists with this email.
- * SafePune cannot create new accounts via Google because `users.phone` is
- * NOT NULL UNIQUE and Google does not supply a phone number. The user must
- * register via OTP first, then link Google from their profile settings.
+ * Google sign-in only logs in to existing accounts (matched by email hash);
+ * the user signs up with a phone or email OTP first.
  */
 export class GoogleAccountNotLinkedError extends AuthServiceError {
   constructor() {
     super(
-      'No SafePune account is linked to this Google email. Register with your phone number first, then link Google from your profile.',
+      'No SafePune account is linked to this Google email. Sign up with your phone number or email first.',
       'GOOGLE_NOT_LINKED',
       404,
     );
@@ -298,6 +324,11 @@ function generateDefaultFullName(phone: string): string {
   return `New User ${lastFour}`;
 }
 
+/** Default name for an email sign-up: 4 hex chars of the address hash, not the address. */
+function generateDefaultFullNameForEmail(emailHash: string): string {
+  return `New User ${emailHash.slice(0, 4)}`;
+}
+
 /**
  * Lightweight device/session metadata captured at token-issue time.
  * Stored in refresh_tokens.device_info (JSONB) for the "active sessions"
@@ -364,7 +395,126 @@ async function issueTokenPair(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 5 — FLOW 1: REQUEST OTP
+// SECTION 5 — SHARED OTP CORE (phone and email)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Redis keys of one OTP challenge (see the header for the layout). */
+interface OtpKeys {
+  target:   OtpTarget;
+  otp:      string;
+  attempts: string;
+  requests: string;
+  cooldown: string;
+}
+
+function phoneKeys(phone: string): OtpKeys {
+  return {
+    target:   'phone',
+    otp:      `otp:${phone}`,
+    attempts: `otp:attempts:${phone}`,
+    requests: `otp:requests:${phone}`,
+    cooldown: `otp:cooldown:${phone}`,
+  };
+}
+
+function emailKeys(emailHash: string): OtpKeys {
+  return {
+    target:   'email',
+    otp:      `otp:email:${emailHash}`,
+    attempts: `otp:attempts:email:${emailHash}`,
+    requests: `otp:requests:email:${emailHash}`,
+    cooldown: `otp:cooldown:email:${emailHash}`,
+  };
+}
+
+/** Log fields for an email flow: a hash prefix, never the address. */
+function emailLogRef(emailHash: string): { email: string } {
+  return { email: `sha256:${emailHash.slice(0, 12)}` };
+}
+
+/**
+ * Cooldown → hourly counter → store the hashed code → deliver.
+ * A refused cooldown doesn't count towards the hourly limit; a failed
+ * delivery removes the code and the cooldown again.
+ */
+async function issueOtp(
+  keys: OtpKeys,
+  deliver: (otp: string) => Promise<void>,
+  log: Record<string, unknown>,
+): Promise<{ expiresIn: number; retryAfter: number }> {
+  // ── Resend cooldown (does not consume the hourly quota) ──────────────────
+  if (!(await redis.setNx(keys.cooldown, '1', OTP_RESEND_COOLDOWN_SECONDS))) {
+    const left = await redis.ttl(keys.cooldown);
+    throw new OtpCooldownError(left > 0 ? left : OTP_RESEND_COOLDOWN_SECONDS, keys.target);
+  }
+
+  // ── Enforce the hourly send limit (fixed window from the first request) ──
+  const requestCount = await redis.incr(keys.requests, OTP_REQUEST_WINDOW_SECONDS);
+  if (requestCount > OTP_MAX_REQUESTS_PER_WINDOW) {
+    authLogger.warn({ ...log, requestCount }, 'OTP request blocked — hourly rate limit exceeded');
+    throw new OtpRateLimitError(keys.target);
+  }
+
+  // ── Generate and store the OTP (hashed) ──────────────────────────────────
+  const otp = generateOtp();
+  await redis.set(keys.otp, hashOtp(otp), OTP_TTL_SECONDS);
+
+  // A fresh OTP means a fresh set of attempts.
+  await redis.del(keys.attempts);
+
+  try {
+    await deliver(otp);
+  } catch (err) {
+    authLogger.error({ ...log, err: (err as Error).message }, 'OTP delivery failed');
+    // Roll back so the user isn't stuck with a code that never arrived.
+    await redis.del(keys.otp, keys.cooldown);
+    throw new OtpSendFailedError((err as Error).message, keys.target);
+  }
+
+  authLogger.info({ ...log, channel: keys.target }, 'OTP sent');
+  return { expiresIn: OTP_TTL_SECONDS, retryAfter: OTP_RESEND_COOLDOWN_SECONDS };
+}
+
+/**
+ * Check a submitted code and consume it. Lockout after OTP_MAX_ATTEMPTS
+ * wrong codes (even a correct code is refused until it expires). The code
+ * is deleted only if it still holds the matching hash (one Lua call), so of
+ * two concurrent correct submissions exactly one succeeds; the other sees
+ * OTP_EXPIRED.
+ *
+ * @throws TooManyOtpAttemptsError | OtpExpiredError | InvalidOtpError
+ */
+async function redeemOtp(keys: OtpKeys, otp: string, log: Record<string, unknown>): Promise<void> {
+  const attemptsRaw = await redis.get<string>(keys.attempts);
+  const attempts    = attemptsRaw ? parseInt(attemptsRaw, 10) : 0;
+  if (attempts >= OTP_MAX_ATTEMPTS) {
+    authLogger.warn({ ...log, attempts }, 'OTP verify blocked — locked out');
+    throw new TooManyOtpAttemptsError(keys.target);
+  }
+
+  const storedHash = await redis.get<string>(keys.otp);
+  // No OTP on file — never requested, the 5-minute TTL elapsed, or used.
+  if (!storedHash) throw new OtpExpiredError();
+
+  const submittedHash = hashOtp(otp);
+  if (submittedHash !== storedHash) {
+    // incr() sets the TTL on the first wrong attempt: a fixed 15-min window.
+    const newAttempts = await redis.incr(keys.attempts, OTP_ATTEMPTS_TTL_SECONDS);
+    authLogger.warn({ ...log, attempts: newAttempts }, 'OTP verification failed — incorrect code');
+    if (newAttempts >= OTP_MAX_ATTEMPTS) throw new TooManyOtpAttemptsError(keys.target);
+    throw new InvalidOtpError();
+  }
+
+  // ── Correct: consume atomically so it can't be redeemed twice ────────────
+  if (!(await redis.deleteIfEquals(keys.otp, storedHash))) {
+    authLogger.info(log, 'OTP already redeemed by a concurrent request');
+    throw new OtpExpiredError();
+  }
+  await redis.del(keys.attempts);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 6 — FLOW 1/2: PHONE OTP
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -377,18 +527,14 @@ async function issueTokenPair(
  * Suspended accounts (`is_active = FALSE`) are blocked from requesting an
  * OTP at all — checked before any SMS is sent.
  *
- * @param phone   E.164 phone number, e.g. "+919876543210" (already validated
- *                by RequestOtpSchema at the controller layer)
+ * @param phone   E.164 phone number, already validated by RequestOtpSchema
  * @param context Optional IP/User-Agent for logging
  * @returns       `{ expiresIn, retryAfter }` — both in seconds
  *
  * @throws AccountSuspendedError if the account exists and is suspended
+ * @throws OtpCooldownError      if an OTP was sent less than 60 s ago
  * @throws OtpRateLimitError     if 5 OTPs were already sent this hour
  * @throws OtpSendFailedError    if the SMS provider rejects the send
- *
- * @example
- * const { expiresIn, retryAfter } = await authService.requestOtp('+919876543210');
- * // → { expiresIn: 300, retryAfter: 60 }
  */
 async function requestOtp(
   phone: string,
@@ -401,63 +547,18 @@ async function requestOtp(
     throw new AccountSuspendedError();
   }
 
-  // ── Resend cooldown (does not consume the hourly quota) ──────────────────
-  const cooldownKey = `otp:cooldown:${phone}`;
-  if (!(await redis.setNx(cooldownKey, '1', OTP_RESEND_COOLDOWN_SECONDS))) {
-    const left = await redis.ttl(cooldownKey);
-    throw new OtpCooldownError(left > 0 ? left : OTP_RESEND_COOLDOWN_SECONDS);
-  }
-
-  // ── Enforce the hourly send limit (fixed window from the first request) ──
-  const requestCount = await redis.incr(`otp:requests:${phone}`, OTP_REQUEST_WINDOW_SECONDS);
-  if (requestCount > OTP_MAX_REQUESTS_PER_WINDOW) {
-    authLogger.warn(
-      { phone, requestCount, ip: context.ip },
-      'OTP request blocked — hourly rate limit exceeded',
-    );
-    throw new OtpRateLimitError();
-  }
-
-  // ── Generate and store the OTP (hashed) ──────────────────────────────────
-  const otp     = generateOtp();
-  const otpHash = hashOtp(otp);
-
-  await redis.set(`otp:${phone}`, otpHash, OTP_TTL_SECONDS);
-
-  // Reset any previous failed-attempt counter — a fresh OTP means a fresh
-  // set of attempts for the user.
-  await redis.del(`otp:attempts:${phone}`);
-
-  // ── Send via SMS ──────────────────────────────────────────────────────────
-  const message = `Your SafePune verification code is ${otp}. Valid for 5 minutes. Do not share this code with anyone.`;
-
-  try {
-    await sns.sendSms(phone, message);
-  } catch (err) {
-    authLogger.error(
-      { phone, ip: context.ip, err: (err as Error).message },
-      'OTP SMS delivery failed',
-    );
-    // Roll back the stored OTP so the user isn't locked into a code that
-    // was never delivered, and doesn't burn their hourly quota silently.
-    await redis.del(`otp:${phone}`, cooldownKey);
-    throw new OtpSendFailedError((err as Error).message);
-  }
-
-  authLogger.info({ phone, ip: context.ip }, 'OTP sent');
-
-  return {
-    expiresIn:  OTP_TTL_SECONDS,
-    retryAfter: OTP_RESEND_COOLDOWN_SECONDS,
-  };
+  return issueOtp(
+    phoneKeys(phone),
+    (otp) => sns.sendSms(
+      phone,
+      `Your SafePune verification code is ${otp}. Valid for 5 minutes. Do not share this code with anyone.`,
+    ),
+    { phone, ip: context.ip },
+  );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION 6 — FLOW 2: VERIFY OTP
-// ─────────────────────────────────────────────────────────────────────────────
-
 /**
- * Verify a submitted OTP and issue a JWT token pair.
+ * Verify a submitted phone OTP and issue a JWT token pair.
  *
  * On success:
  *   - If no account exists for this phone, one is created with a default
@@ -466,70 +567,17 @@ async function requestOtp(
  *   - A new access/refresh token pair is issued and the refresh token's hash
  *     is persisted to refresh_tokens.
  *
- * Lockout behaviour:
- *   - Each incorrect OTP increments `otp:attempts:{phone}` (TTL 15 min).
- *   - On the 5th incorrect attempt, the phone is locked for 15 minutes —
- *     all further attempts (even correct ones) throw TooManyOtpAttemptsError
- *     until the lockout expires.
- *   - A correct OTP clears both the OTP and the attempts counter.
- *
- * @param phone   E.164 phone number
- * @param otp     6-digit code submitted by the user
- * @param context Optional IP/User-Agent, persisted to refresh_tokens.device_info
- * @returns       Token pair + user profile + whether this was a new registration
- *
  * @throws TooManyOtpAttemptsError if the phone is currently locked out
- * @throws OtpExpiredError         if no OTP is on file (never requested or TTL elapsed)
+ * @throws OtpExpiredError         if no OTP is on file (never requested, TTL elapsed, already used)
  * @throws InvalidOtpError         if the submitted code does not match
  * @throws AccountSuspendedError   if the matched account is suspended
- *
- * @example
- * const { user, accessToken, refreshToken, isNewUser } =
- *   await authService.verifyOtp('+919876543210', '482917', { ip: req.ip });
  */
 async function verifyOtp(
   phone: string,
   otp: string,
   context: AuthContext = {},
 ): Promise<VerifyOtpResult> {
-  // ── Check lockout from prior failed attempts ─────────────────────────────
-  const attemptsRaw = await redis.get<string>(`otp:attempts:${phone}`);
-  const attempts    = attemptsRaw ? parseInt(attemptsRaw, 10) : 0;
-
-  if (attempts >= OTP_MAX_ATTEMPTS) {
-    authLogger.warn({ phone, attempts, ip: context.ip }, 'OTP verify blocked — locked out');
-    throw new TooManyOtpAttemptsError();
-  }
-
-  // ── Fetch the stored OTP hash ────────────────────────────────────────────
-  const storedHash = await redis.get<string>(`otp:${phone}`);
-
-  if (!storedHash) {
-    // No OTP on file — either never requested, or the 5-minute TTL elapsed.
-    throw new OtpExpiredError();
-  }
-
-  // ── Compare hashes ────────────────────────────────────────────────────────
-  const submittedHash = hashOtp(otp);
-
-  if (submittedHash !== storedHash) {
-    // Increment the failed-attempt counter. incr() sets the TTL on first
-    // increment, so the lockout window starts from the first wrong attempt.
-    const newAttempts = await redis.incr(`otp:attempts:${phone}`, OTP_ATTEMPTS_TTL_SECONDS);
-
-    authLogger.warn(
-      { phone, attempts: newAttempts, ip: context.ip },
-      'OTP verification failed — incorrect code',
-    );
-
-    if (newAttempts >= OTP_MAX_ATTEMPTS) {
-      throw new TooManyOtpAttemptsError();
-    }
-    throw new InvalidOtpError();
-  }
-
-  // ── OTP correct — clear it so it cannot be reused ────────────────────────
-  await redis.del(`otp:${phone}`, `otp:attempts:${phone}`);
+  await redeemOtp(phoneKeys(phone), otp, { phone, ip: context.ip });
 
   // ── Find or create the user ──────────────────────────────────────────────
   let user      = await userRepository.findByPhone(phone);
@@ -547,24 +595,118 @@ async function verifyOtp(
     authLogger.info({ userId: user.id, phone }, 'New user account created via OTP');
   }
 
+  return completeOtpLogin(user, isNewUser, context, { phone });
+}
+
+/** Shared tail of both OTP logins: suspended check, recordLogin, tokens. */
+async function completeOtpLogin(
+  found: User,
+  isNewUser: boolean,
+  context: AuthContext,
+  log: Record<string, unknown>,
+): Promise<VerifyOtpResult> {
   // ── Block suspended accounts even if they somehow have a valid OTP ───────
-  if (!user.isActive) {
-    authLogger.warn({ userId: user.id, phone }, 'OTP verify blocked — account suspended');
+  if (!found.isActive) {
+    authLogger.warn({ ...log, userId: found.id }, 'OTP verify blocked — account suspended');
     throw new AccountSuspendedError();
   }
 
   // ── Mark verified + update last_active_at (single repo call) ─────────────
-  user = await userRepository.recordLogin(user.id);
-
-  // ── Issue tokens ──────────────────────────────────────────────────────────
+  const user   = await userRepository.recordLogin(found.id);
   const tokens = await issueTokenPair(user, context);
 
   authLogger.info(
-    { userId: user.id, phone, isNewUser, ip: context.ip },
+    { ...log, userId: user.id, isNewUser, ip: context.ip },
     'OTP verified — session established',
   );
 
   return { user, isNewUser, ...tokens };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 6b — FLOW 1b/2b: EMAIL OTP
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Send a 6-digit OTP to an email address (EmailSchema has already trimmed,
+ * lowercased and checked it). Same limits as the phone flow, counted per
+ * address.
+ *
+ * Deliberately no account lookup: the reply must be the same whether or not
+ * the address belongs to an account (or to a suspended one).
+ *
+ * @throws OtpCooldownError | OtpRateLimitError | OtpSendFailedError (EMAIL_FAILED)
+ */
+async function requestEmailOtp(
+  email: string,
+  context: AuthContext = {},
+): Promise<{ expiresIn: number; retryAfter: number }> {
+  const emailHash = UserModel.hashEmail(email);
+  return issueOtp(
+    emailKeys(emailHash),
+    (otp) => mailer.sendMail({
+      to:      email,
+      subject: `${otp} is your SafePune verification code`,
+      text:
+        `Your SafePune verification code is ${otp}. It is valid for 5 minutes.\n` +
+        'Do not share this code with anyone. SafePune will never ask you for it.\n' +
+        'If you did not try to sign in, you can ignore this email.',
+    }),
+    { ...emailLogRef(emailHash), ip: context.ip },
+  );
+}
+
+/**
+ * Check an email OTP and consume it, without logging in. Used by PATCH
+ * /users/me to add a verified email to an existing account. Shares the
+ * attempt counter and lockout with verifyEmailOtp.
+ *
+ * @throws TooManyOtpAttemptsError | OtpExpiredError | InvalidOtpError
+ */
+async function consumeEmailOtp(email: string, otp: string, context: AuthContext = {}): Promise<void> {
+  const emailHash = UserModel.hashEmail(email);
+  await redeemOtp(emailKeys(emailHash), otp, { ...emailLogRef(emailHash), ip: context.ip });
+}
+
+/**
+ * Verify an email OTP and issue a JWT token pair. The account is found by
+ * verified email (case-insensitive); none → a new email-only account
+ * (phone NULL) is created with the address verified. A parallel sign-up of
+ * the same address that wins the unique index is picked up as an existing
+ * account instead of failing.
+ *
+ * @throws TooManyOtpAttemptsError | OtpExpiredError | InvalidOtpError | AccountSuspendedError
+ */
+async function verifyEmailOtp(
+  email: string,
+  otp: string,
+  context: AuthContext = {},
+): Promise<VerifyOtpResult> {
+  const emailHash = UserModel.hashEmail(email);
+  const log = emailLogRef(emailHash);
+  await redeemOtp(emailKeys(emailHash), otp, { ...log, ip: context.ip });
+
+  let user      = await userRepository.findByEmail(email);
+  let isNewUser = false;
+
+  if (!user) {
+    try {
+      user = await userRepository.create({
+        email,
+        fullName:          generateDefaultFullNameForEmail(emailHash),
+        preferredLanguage: PreferredLanguage.English,
+      });
+      isNewUser = true;
+      authLogger.info({ ...log, userId: user.id }, 'New user account created via email OTP');
+    } catch (err) {
+      if (!isEmailTaken(err)) throw err;
+      // Another request created (or linked) this address a moment ago.
+      user = await userRepository.findByEmail(email);
+      if (!user) throw err;
+    }
+  }
+
+  return completeOtpLogin(user, isNewUser, context, log);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -743,12 +885,9 @@ interface GoogleTokenInfo {
  * Verify a Google ID token and log in the SafePune account linked to that
  * email address.
  *
- * IMPORTANT — this does NOT create new accounts. SafePune's `users.phone`
- * column is NOT NULL UNIQUE and Google does not provide a phone number, so
- * there is no way to satisfy the schema for a brand-new Google signup. Users
- * must register via OTP first; Google then becomes an additional login
- * method once they link it from their profile (linking flow is out of scope
- * for this service — it would set `users.email_hash` for an existing row).
+ * IMPORTANT — this does NOT create new accounts: users sign up with a phone
+ * or email OTP first; Google then logs in to the account whose email_hash
+ * matches (a verified email, or one set before migration 014).
  *
  * @param idToken Raw Google ID token (JWT) from the client's Google Sign-In
  * @param context Optional IP/User-Agent for the new refresh_tokens row
@@ -831,6 +970,9 @@ async function verifyGoogleToken(
 export const authService = {
   requestOtp,
   verifyOtp,
+  requestEmailOtp,
+  verifyEmailOtp,
+  consumeEmailOtp,
   refreshAccessToken,
   logout,
   verifyGoogleToken,

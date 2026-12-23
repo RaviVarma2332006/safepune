@@ -4,8 +4,11 @@
  * SafePune — Profile
  * FILE: apps/web/app/(auth)/profile/page.tsx
  *
- *   - Name, phone, role badge.
+ *   - Name, phone (or email for an email-only account), role badge.
  *   - Edit name + preferred language → PATCH /users/me (auth store updated).
+ *   - Email: add / change it with a code mailed to the new address
+ *     (POST /auth/request-email-otp, then PATCH /users/me { email, email_otp }),
+ *     or remove it when the account also has a phone.
  *   - Emergency contacts (#contacts, linked from /sos): list, add (name,
  *     phone, relationship), make primary, remove; max 5; inline validation
  *     plus the API's `fields` / 409 messages.
@@ -18,13 +21,14 @@ import Link from 'next/link';
 
 import { CONTACTS_QUERY_KEY, useContacts } from '@/hooks/useContacts';
 import { useHideMapControls } from '@/hooks/useHideMapControls';
-import { getApiErrorMessage, getApiFieldErrors } from '@/lib/api-client';
+import { getApiErrorMessage, getApiFieldErrors, isApiError } from '@/lib/api-client';
 import {
   addContact,
   CONTACT_PHONE_RE,
   deleteContact,
   normaliseIndianPhone,
   RELATIONSHIPS,
+  requestEmailCode,
   setPrimaryContact,
   updateMe,
   type EmergencyContact,
@@ -143,6 +147,132 @@ function ProfileForm() {
         )}
       </div>
     </form>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Email (verified with a code; accounts are never merged)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function emailError(err: unknown): string {
+  if (isApiError(err, 'INVALID_OTP'))       return 'Incorrect code. Check the email and try again.';
+  if (isApiError(err, 'OTP_EXPIRED'))       return 'This code has expired. Send a new one.';
+  if (isApiError(err, 'TOO_MANY_ATTEMPTS')) return 'Too many incorrect codes. Try again in 15 minutes.';
+  if (isApiError(err, 'RATE_LIMITED'))      return 'Too many codes requested. Please wait an hour before trying again.';
+  if (isApiError(err, 'EMAIL_IN_USE'))      return 'This address already belongs to another SafePune account.';
+  return getApiErrorMessage(err);
+}
+
+function EmailSection() {
+  const user       = useAuthStore((s) => s.user);
+  const updateUser = useAuthStore((s) => s.updateUser);
+  const [step,  setStep]  = useState<'view' | 'address' | 'code'>('view');
+  const [email, setEmail] = useState('');
+  const [code,  setCode]  = useState('');
+  const [busy,  setBusy]  = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [note,  setNote]  = useState<string | null>(null);
+
+  if (!user) return null;
+  const current = user.email ?? null;
+
+  const reset = () => { setStep('view'); setEmail(''); setCode(''); setError(null); };
+
+  const sendCode = async (e?: FormEvent) => {
+    e?.preventDefault();
+    setError(null); setNote(null);
+    const address = email.trim().toLowerCase();
+    if (!EMAIL_RE.test(address)) { setError('Enter a valid email address'); return; }
+    setBusy(true);
+    try {
+      await requestEmailCode(address);
+      setEmail(address); setStep('code');
+    } catch (err) {
+      if (isApiError(err, 'OTP_COOLDOWN')) { setEmail(address); setStep('code'); setNote('A code was sent less than a minute ago; enter that one.'); }
+      else setError(getApiFieldErrors(err).email ?? emailError(err));
+    } finally { setBusy(false); }
+  };
+
+  const verify = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!/^\d{6}$/.test(code)) { setError('Enter the 6-digit code'); return; }
+    setBusy(true);
+    try {
+      const { user: updated } = await updateMe({ email, emailOtp: code });
+      updateUser(updated);
+      reset(); setNote('✓ Email verified and saved');
+    } catch (err) {
+      setCode('');
+      setError(emailError(err));
+    } finally { setBusy(false); }
+  };
+
+  const remove = async () => {
+    setError(null); setNote(null); setBusy(true);
+    try {
+      const { user: updated } = await updateMe({ email: null });
+      updateUser(updated);
+      setNote('Email removed');
+    } catch (err) { setError(emailError(err)); }
+    finally { setBusy(false); }
+  };
+
+  const smallBtn = `h-9 px-4 rounded-xl text-xs font-medium focus:outline-none
+    focus-visible:ring-2 focus-visible:ring-violet-500 disabled:opacity-50`;
+
+  return (
+    <div className="flex flex-col gap-3" data-testid="email-section">
+      {step === 'view' && (
+        <div className="flex items-center gap-3">
+          <p className="flex-1 min-w-0 text-sm text-gray-300 truncate" data-testid="profile-email">
+            {current ?? <span className="text-gray-600">No email added</span>}
+          </p>
+          <button type="button" onClick={() => { setStep('address'); setNote(null); }}
+            className={`${smallBtn} bg-white/[0.05] text-gray-200 hover:bg-white/[0.08]`}>
+            {current ? 'Change' : 'Add email'}
+          </button>
+          {current && user.phone && (
+            <button type="button" onClick={remove} disabled={busy}
+              className={`${smallBtn} text-red-300 border border-red-500/30 hover:bg-red-500/10`}>Remove</button>
+          )}
+        </div>
+      )}
+      {step === 'address' && (
+        <form onSubmit={sendCode} noValidate className="flex flex-col gap-2">
+          <label htmlFor="new-email" className="sr-only">Email address</label>
+          <input id="new-email" type="email" inputMode="email" autoComplete="email" value={email}
+            maxLength={254} placeholder="name@gmail.com" onChange={(e) => setEmail(e.target.value)} className={fieldClass} />
+          <div className="flex gap-2">
+            <button type="submit" disabled={busy} className={`${smallBtn} bg-violet-600 hover:bg-violet-500 text-white`}>
+              {busy ? 'Sending…' : 'Send code'}
+            </button>
+            <button type="button" onClick={reset} className={`${smallBtn} text-gray-400 hover:text-gray-200`}>Cancel</button>
+          </div>
+        </form>
+      )}
+      {step === 'code' && (
+        <form onSubmit={verify} noValidate className="flex flex-col gap-2">
+          <p className="text-xs text-gray-500">Enter the 6-digit code we sent to <span className="text-gray-300">{email}</span>.</p>
+          <label htmlFor="email-code" className="sr-only">Verification code</label>
+          <input id="email-code" value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={6}
+            placeholder="6-digit code" onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            className={`${fieldClass} font-mono tracking-[0.4em]`} />
+          <div className="flex gap-2">
+            <button type="submit" disabled={busy || code.length !== 6} className={`${smallBtn} bg-violet-600 hover:bg-violet-500 text-white`}>
+              {busy ? 'Verifying…' : 'Verify and save'}
+            </button>
+            <button type="button" onClick={() => { setCode(''); void sendCode(); }} disabled={busy}
+              className={`${smallBtn} text-violet-300 hover:text-violet-200`}>Resend</button>
+            <button type="button" onClick={reset} className={`${smallBtn} text-gray-400 hover:text-gray-200`}>Cancel</button>
+          </div>
+        </form>
+      )}
+      {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
+      {note && !error && <p className="text-xs text-teal-400" role="status">{note}</p>}
+    </div>
   );
 }
 
@@ -386,7 +516,7 @@ export default function ProfilePage() {
         </div>
         <div className="flex-1 min-w-0">
           <h1 className="text-base font-semibold text-white truncate" data-testid="profile-name">{user.fullName}</h1>
-          <p className="text-xs text-gray-500">{formatPhone(user.phone)}</p>
+          <p className="text-xs text-gray-500 truncate">{user.phone ? formatPhone(user.phone) : user.email}</p>
         </div>
         <span className="text-[10px] font-semibold uppercase tracking-wider text-violet-300 bg-violet-600/15
           border border-violet-500/30 rounded-full px-2.5 py-1">
@@ -396,6 +526,7 @@ export default function ProfilePage() {
 
       <div className="flex flex-col gap-4 p-4">
         <Card title="Your details"><ProfileForm /></Card>
+        <Card title="Email"><EmailSection /></Card>
         <ContactsSection />
         <button
           type="button"

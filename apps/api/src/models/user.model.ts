@@ -71,6 +71,8 @@ function fromRow(row: UserRow): User {
   return {
     id:                row.id,
     phone:             row.phone,
+    email:             row.email ?? null,
+    emailVerifiedAt:   row.email_verified_at ? toDate(row.email_verified_at) : null,
     emailHash:         row.email_hash,
     fullName:          row.full_name,
     // password_hash is intentionally OMITTED — never include in domain object
@@ -115,6 +117,7 @@ function toProfile(user: User): UserProfile {
   return {
     id:                user.id,
     phone:             user.phone,
+    email:             user.email,
     fullName:          user.fullName,
     role:              user.role,
     preferredLanguage: user.preferredLanguage,
@@ -174,22 +177,26 @@ export interface InsertResult {
  * `;
  * const result = await db.query(sql, values);
  */
-function buildInsertValues(input: CreateUserInput & { email?: string }): InsertResult {
+function buildInsertValues(input: CreateUserInput): InsertResult {
   const columns: string[]  = ['phone', 'full_name', 'role', 'preferred_language'];
   const values:  unknown[] = [
-    input.phone,
+    input.phone ?? null,
     input.fullName,
     UserRole.User,                                                    // Default role
     input.preferredLanguage ?? PreferredLanguage.English,
   ];
 
-  // Hash email server-side if provided — never store raw email
+  // A verified email (email OTP sign-up): the address, its hash (Google
+  // sign-in lookup) and the verification time. NOW() is a literal, not input.
   if (input.email) {
-    columns.push('email_hash');
-    values.push(hashEmail(input.email));
+    columns.push('email', 'email_hash', 'email_verified_at');
+    values.push(input.email, hashEmail(input.email));
   }
 
-  const placeholders = values.map((_, i) => `$${i + 1}`).join(', ');
+  const placeholders = [
+    ...values.map((_, i) => `$${i + 1}`),
+    ...(input.email ? ['NOW()'] : []),
+  ].join(', ');
 
   return { columns, placeholders, values };
 }
@@ -406,11 +413,16 @@ function isPastRetentionWindow(user: User): boolean {
 // SECTION 5 — WIRE SHAPES (snake_case, docs/api-contract.md section 6)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** GET/PATCH /users/me — the profile as sent on the wire. Never the email itself. */
+/**
+ * GET/PATCH /users/me — the profile as sent on the wire (to the account
+ * owner only). phone is null for email-only accounts; email is the verified
+ * address or null. has_email is also true for an older, hash-only email.
+ */
 function toWireProfile(user: User) {
   return {
     id:                 user.id,
     phone:              user.phone,
+    email:              user.email,
     full_name:          user.fullName,
     role:               user.role,
     preferred_language: user.preferredLanguage,

@@ -150,7 +150,10 @@ export type ContactRelationship =
  */
 export interface UserProfile {
   id:                string;
-  phone:             string;
+  /** null for an account created by email login */
+  phone:             string | null;
+  /** verified email address, or null */
+  email:             string | null;
   fullName:          string;
   role:              UserRole;
   preferredLanguage: PreferredLanguage;

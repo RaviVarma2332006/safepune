@@ -39,6 +39,8 @@ import { authenticate } from '@/middleware/auth.middleware';
 import {
   requestOtp,
   verifyOtp,
+  requestEmailOtp,
+  verifyEmailOtp,
   refresh,
   logout,
   googleAuth,
@@ -93,6 +95,27 @@ const requestOtpLimiter = rateLimit({
  * is the meaningful brute-force control; this just bounds total IP traffic.
  */
 const verifyOtpLimiter = rateLimit({
+  windowMs:        15 * 60 * 1000, // 15 minutes
+  max:             20,
+  standardHeaders: true,
+  legacyHeaders:   false,
+  handler:         rateLimitHandler('Too many verification attempts from this network. Try again later.'),
+});
+
+/**
+ * POST /request-email-otp and /verify-email-otp — the same per-IP limits as
+ * the phone endpoints, counted separately. The per-ADDRESS limits (5 sends
+ * per hour, 5 wrong codes → 15 min lock) are in authService.
+ */
+const requestEmailOtpLimiter = rateLimit({
+  windowMs:        60 * 60 * 1000, // 1 hour
+  max:             10,
+  standardHeaders: true,
+  legacyHeaders:   false,
+  handler:         rateLimitHandler('Too many code requests from this network. Try again later.'),
+});
+
+const verifyEmailOtpLimiter = rateLimit({
   windowMs:        15 * 60 * 1000, // 15 minutes
   max:             20,
   standardHeaders: true,
@@ -157,6 +180,20 @@ router.post('/request-otp', requestOtpLimiter, requestOtp);
  * See auth.controller.ts#verifyOtp.
  */
 router.post('/verify-otp', verifyOtpLimiter, verifyOtp);
+
+/**
+ * POST /api/v1/auth/request-email-otp
+ * Public. Body: { email }
+ * Sends a 6-digit OTP by email. Same answer whether or not an account exists.
+ */
+router.post('/request-email-otp', requestEmailOtpLimiter, requestEmailOtp);
+
+/**
+ * POST /api/v1/auth/verify-email-otp
+ * Public. Body: { email, otp }
+ * Verifies the code, creates an email-only account if new, issues tokens + cookies.
+ */
+router.post('/verify-email-otp', verifyEmailOtpLimiter, verifyEmailOtp);
 
 /**
  * POST /api/v1/auth/refresh

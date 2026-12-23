@@ -147,6 +147,13 @@ async function main() {
       if (Number(r.rows[0].contacts) < 1) throw new Error('no emergency contacts');
       return `active, ${r.rows[0].contacts} contacts`;
     });
+    await check('DB: email login migration (014) applied', 'run `npm run db:migrate`', async () => {
+      const r = await db.query(
+        `SELECT COUNT(*) AS n FROM information_schema.columns
+          WHERE table_name = 'users' AND column_name IN ('email', 'email_verified_at')`);
+      if (Number(r.rows[0].n) !== 2) throw new Error('users.email / email_verified_at missing');
+      return 'users.email, email_verified_at';
+    });
     await check('No SOS alert left open for the demo users', 'resolve it in the app (I\'m safe) or: UPDATE sos_alerts SET status=\'cancelled\', cancelled_at=NOW() WHERE status IN (\'active\',\'resolving\')', async () => {
       const r = await db.query(
         `SELECT u.full_name FROM sos_alerts a JOIN users u ON u.id = a.user_id

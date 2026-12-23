@@ -39,7 +39,7 @@ export async function getMe(req: Request, res: Response): Promise<void> {
 
 export async function updateMe(req: Request, res: Response): Promise<void> {
   const body = parseOrThrow(UpdateUserSchema, req.body ?? {}, '(body)');
-  const user = await usersService.updateMe(userId(req), body);
+  const user = await usersService.updateMe(userId(req), body, { ip: req.ip });
   res.status(200).json({ success: true, data: { user: UserModel.toWireProfile(user) } });
 }
 

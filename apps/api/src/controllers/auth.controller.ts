@@ -53,6 +53,8 @@ import { authService, AuthContext, AuthServiceError, OtpCooldownError, TokenPair
 import {
   RequestOtpSchema,
   VerifyOtpSchema,
+  RequestEmailOtpSchema,
+  VerifyEmailOtpSchema,
   GoogleAuthSchema,
 } from '@/schemas/user.schema';
 
@@ -287,6 +289,78 @@ export async function verifyOtp(req: Request, res: Response): Promise<void> {
       expires_in:    result.expiresIn,
       is_new_user:   result.isNewUser,
       user:          UserModel.toProfile(result.user),
+    },
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION 4b — POST /api/v1/auth/request-email-otp and /verify-email-otp
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Send a 6-digit OTP to an email address (lib/mailer.ts).
+ *
+ * Request body: `{ email: string }` — EmailSchema trims, lowercases and
+ * checks it (400 VALIDATION_ERROR otherwise).
+ *
+ * Success (200): `{ success: true, data: { message, expires_in, retry_after } }`,
+ * the same whether or not the address belongs to an account.
+ *
+ * Errors: 429 OTP_COOLDOWN (Retry-After header), 429 RATE_LIMITED (5 per
+ * address per hour, or the per-IP limiter), 503 EMAIL_FAILED.
+ */
+export async function requestEmailOtp(req: Request, res: Response): Promise<void> {
+  const parsed = RequestEmailOtpSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendValidationError(req, res, parsed.error);
+    return;
+  }
+
+  let sent: { expiresIn: number; retryAfter: number };
+  try {
+    sent = await authService.requestEmailOtp(parsed.data.email, buildContext(req));
+  } catch (err) {
+    if (err instanceof OtpCooldownError) res.setHeader('Retry-After', String(err.retryAfter));
+    throw err;
+  }
+
+  res.status(200).json({
+    success: true,
+    data: {
+      message:     'OTP sent',
+      expires_in:  sent.expiresIn,
+      retry_after: sent.retryAfter,
+    },
+  });
+}
+
+/**
+ * Verify an email OTP and establish a session — the same response, status
+ * codes (201 for a new account) and cookies as verify-otp.
+ *
+ * Errors: 410 OTP_EXPIRED, 401 INVALID_OTP, 429 TOO_MANY_ATTEMPTS,
+ * 403 ACCOUNT_SUSPENDED (only after a correct code).
+ */
+export async function verifyEmailOtp(req: Request, res: Response): Promise<void> {
+  const parsed = VerifyEmailOtpSchema.safeParse(req.body);
+  if (!parsed.success) {
+    sendValidationError(req, res, parsed.error);
+    return;
+  }
+
+  const { email, otp } = parsed.data;
+  const result = await authService.verifyEmailOtp(email, otp, buildContext(req));
+
+  setAuthCookies(res, result);
+
+  res.status(result.isNewUser ? 201 : 200).json({
+    success: true,
+    data: {
+      ...bodyTokens(req, result),
+      token_type:  TOKEN_TYPE,
+      expires_in:  result.expiresIn,
+      is_new_user: result.isNewUser,
+      user:        UserModel.toProfile(result.user),
     },
   });
 }

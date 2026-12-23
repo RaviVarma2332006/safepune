@@ -38,7 +38,8 @@ const jwtDuration = (fallback: string) =>
     .transform((v) => v as JwtDuration);
 
 // ── Schema definition ─────────────────────────────────────────────────────────
-const envSchema = z.object({
+/** Exported for tests (lib/__tests__); everything else uses `env`. */
+export const envSchema = z.object({
 
   // ── Application ──────────────────────────────────────────────────────────
   NODE_ENV: z
@@ -215,23 +216,72 @@ const envSchema = z.object({
   SMS_PROVIDER: z
     .enum(['console', 'sns'])
     .optional(),
+
+  // ── Email (OTP delivery, lib/mailer.ts) ───────────────────────────────────
+  // console: print the message in the API terminal (development)
+  // smtp:    send with nodemailer (install it: npm i nodemailer -w safepune-api)
+  // Defaults to console outside production and smtp in production.
+  EMAIL_PROVIDER: z
+    .enum(['console', 'smtp'])
+    .optional(),
+
+  // SMTP server for EMAIL_PROVIDER=smtp. Port 465 uses implicit TLS; any
+  // other port (587 default) upgrades with STARTTLS. SMTP_USER and SMTP_PASS
+  // go together (both empty = no authentication).
+  SMTP_HOST: z.string().min(1).optional(),
+  SMTP_PORT: z
+    .string()
+    .default('587')
+    .transform(Number)
+    .pipe(z.number().int().min(1).max(65535)),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+
+  // Sender address, e.g. "SafePune <no-reply@safepune.in>".
+  EMAIL_FROM: z.string().min(3).optional(),
 })
   .superRefine((value, ctx) => {
-    if (value.NODE_ENV === 'production' && value.SMS_PROVIDER === 'console') {
+    const prod = value.NODE_ENV === 'production';
+    if (prod && value.SMS_PROVIDER === 'console') {
       ctx.addIssue({
         code:    z.ZodIssueCode.custom,
         path:    ['SMS_PROVIDER'],
         message: 'SMS_PROVIDER=console would print OTPs to the logs; use sns in production',
       });
     }
+    if (prod && value.EMAIL_PROVIDER === 'console') {
+      ctx.addIssue({
+        code:    z.ZodIssueCode.custom,
+        path:    ['EMAIL_PROVIDER'],
+        message: 'EMAIL_PROVIDER=console would print OTPs to the logs; use smtp in production',
+      });
+    }
+    const emailProvider = value.EMAIL_PROVIDER ?? (prod ? 'smtp' : 'console');
+    if (emailProvider === 'smtp') {
+      if (!value.SMTP_HOST) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['SMTP_HOST'], message: 'required when EMAIL_PROVIDER=smtp' });
+      }
+      if (!value.EMAIL_FROM) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['EMAIL_FROM'], message: 'required when EMAIL_PROVIDER=smtp' });
+      }
+    }
+    if (Boolean(value.SMTP_USER) !== Boolean(value.SMTP_PASS)) {
+      ctx.addIssue({
+        code:    z.ZodIssueCode.custom,
+        path:    [value.SMTP_USER ? 'SMTP_PASS' : 'SMTP_USER'],
+        message: 'SMTP_USER and SMTP_PASS must be set together',
+      });
+    }
   })
   .transform((value) => {
-    const smsProvider: SmsProvider =
-      value.SMS_PROVIDER ?? (value.NODE_ENV === 'production' ? 'sns' : 'console');
-    return { ...value, SMS_PROVIDER: smsProvider };
+    const prod = value.NODE_ENV === 'production';
+    const smsProvider: SmsProvider = value.SMS_PROVIDER ?? (prod ? 'sns' : 'console');
+    const emailProvider: EmailProvider = value.EMAIL_PROVIDER ?? (prod ? 'smtp' : 'console');
+    return { ...value, SMS_PROVIDER: smsProvider, EMAIL_PROVIDER: emailProvider };
   });
 
 export type SmsProvider = 'console' | 'sns';
+export type EmailProvider = 'console' | 'smtp';
 
 // ── Parse and export ──────────────────────────────────────────────────────────
 

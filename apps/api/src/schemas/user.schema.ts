@@ -73,6 +73,56 @@ const otpSchema = z
   .regex(/^\d{6}$/, 'OTP must contain only digits');
 
 /**
+ * Throwaway-inbox providers and reserved example domains: an OTP sent there
+ * proves nothing about the person. Subdomains match too. Not exhaustive on
+ * purpose; it only stops the obvious ones.
+ */
+const BLOCKED_EMAIL_DOMAINS = [
+  'mailinator.com', 'guerrillamail.com', 'guerrillamail.info', 'sharklasers.com', 'grr.la',
+  '10minutemail.com', '10minutemail.net', 'tempmail.com', 'temp-mail.org', 'tempmail.net',
+  'yopmail.com', 'trashmail.com', 'getnada.com', 'dispostable.com', 'maildrop.cc',
+  'throwawaymail.com', 'fakeinbox.com', 'mailnesia.com', 'mintemail.com', 'emailondeck.com',
+  'mohmal.com', 'moakt.com', 'tempr.email', 'discard.email', 'spamgourmet.com',
+  'example.com', 'example.net', 'example.org',
+];
+/** RFC 2606 / 6761 names that can never receive mail. */
+const BLOCKED_EMAIL_TLDS = ['test', 'example', 'invalid', 'localhost', 'local'];
+
+function emailDomainBlocked(domain: string): boolean {
+  const tld = domain.slice(domain.lastIndexOf('.') + 1);
+  return BLOCKED_EMAIL_TLDS.includes(tld)
+    || BLOCKED_EMAIL_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`));
+}
+
+/**
+ * Email address for OTP login: trimmed and lowercased first (so the same
+ * inbox is always one account), then checked. Anything over 320 characters
+ * is refused before any other work; the stored limit is 254 (RFC 5321).
+ * The domain must look like a real host name (labels of letters, digits and
+ * hyphens, a 2+ letter TLD; no IP literals), and disposable / example
+ * domains are refused.
+ */
+export const emailSchema = z
+  .string({ required_error: 'Email is required', invalid_type_error: 'Email must be a string' })
+  .max(320, 'Email address is too long')
+  .transform((v) => v.trim().toLowerCase())
+  .pipe(
+    z.string()
+      .min(6,   'Enter a valid email address')
+      .max(254, 'Email address is too long (254 characters at most)')
+      .email('Enter a valid email address')
+      .refine((v) => v.split('@')[0].length <= 64, 'The part before @ is too long (64 characters at most)')
+      .refine(
+        (v) => /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/.test(v.slice(v.lastIndexOf('@') + 1)),
+        'Enter a valid email address',
+      )
+      .refine(
+        (v) => !emailDomainBlocked(v.slice(v.lastIndexOf('@') + 1)),
+        'Use a permanent email address (disposable and example addresses are not accepted)',
+      ),
+  );
+
+/**
  * UUID v4 — used for path parameters like /users/me/contacts/:id
  */
 const uuidSchema = z
@@ -116,6 +166,23 @@ export const RequestOtpSchema = z.object({
  */
 export const VerifyOtpSchema = z.object({
   phone: indianPhoneSchema,
+  otp:   otpSchema,
+}).strict();
+
+/**
+ * POST /api/v1/auth/request-email-otp
+ * Body: { email }
+ */
+export const RequestEmailOtpSchema = z.object({
+  email: emailSchema,
+}).strict();
+
+/**
+ * POST /api/v1/auth/verify-email-otp
+ * Body: { email, otp }
+ */
+export const VerifyEmailOtpSchema = z.object({
+  email: emailSchema,
   otp:   otpSchema,
 }).strict();
 
@@ -166,9 +233,10 @@ const immutable = (what: string) =>
 /**
  * PATCH /api/v1/users/me
  * Body: any subset of { full_name, preferred_language, email }.
- * email: a string sets it (stored only as a SHA-256 hash), null clears it.
- * role and phone are rejected with a per-field message; other keys are
- * rejected by .strict().
+ * email: a string sets it and needs email_otp, the code sent to that
+ * address by POST /auth/request-email-otp (an unverified address is never
+ * stored); null removes it. role and phone are rejected with a per-field
+ * message; other keys are rejected by .strict().
  */
 export const UpdateUserSchema = z
   .object({
@@ -176,11 +244,24 @@ export const UpdateUserSchema = z
     preferred_language: z.nativeEnum(PreferredLanguage, {
       errorMap: () => ({ message: `preferred_language must be one of: ${Object.values(PreferredLanguage).join(', ')}` }),
     }).optional(),
-    email:              z.string().trim().toLowerCase().email('Must be a valid email address').max(320).nullable().optional(),
+    email:              emailSchema.nullable().optional(),
+    email_otp:          otpSchema.optional(),
     role:               immutable('role').optional(),
     phone:              immutable('phone').optional(),
   })
   .strict()
+  .superRefine((data, ctx) => {
+    if (typeof data.email === 'string' && data.email_otp === undefined) {
+      ctx.addIssue({
+        code:    z.ZodIssueCode.custom,
+        path:    ['email_otp'],
+        message: 'Enter the code sent to this email address (POST /auth/request-email-otp)',
+      });
+    }
+    if (data.email_otp !== undefined && typeof data.email !== 'string') {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['email_otp'], message: 'email_otp is only used with email' });
+    }
+  })
   .refine(
     (data) => data.full_name !== undefined || data.preferred_language !== undefined || data.email !== undefined,
     { message: 'Give at least one of full_name, preferred_language, email' },

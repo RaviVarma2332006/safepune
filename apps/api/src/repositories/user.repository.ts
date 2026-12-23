@@ -38,13 +38,37 @@ async function findById(id: string): Promise<User | null> {
   return firstOrNull(result.rows);
 }
 
-/** Find a (not soft-deleted) user by the SHA-256 hash of their email. */
+/**
+ * Find a (not soft-deleted) user by the SHA-256 hash of their email.
+ * An account whose address is verified wins over an older hash-only one.
+ */
 async function findByEmailHash(emailHash: string): Promise<User | null> {
   const result = await db.query<UserRow>(
-    `SELECT * FROM users WHERE email_hash = $1 AND deleted_at IS NULL LIMIT 1`,
+    `SELECT * FROM users WHERE email_hash = $1 AND deleted_at IS NULL
+      ORDER BY (email_verified_at IS NULL), created_at LIMIT 1`,
     [emailHash],
   );
   return firstOrNull(result.rows);
+}
+
+/**
+ * Find a (not soft-deleted) user by verified email, case-insensitively
+ * (uses idx_users_email_active on lower(email)).
+ */
+async function findByEmail(email: string): Promise<User | null> {
+  const result = await db.query<UserRow>(
+    `SELECT * FROM users
+      WHERE LOWER(email) = LOWER($1) AND email_verified_at IS NOT NULL AND deleted_at IS NULL
+      LIMIT 1`,
+    [email],
+  );
+  return firstOrNull(result.rows);
+}
+
+/** Postgres unique_violation on the one-account-per-email index. */
+export function isEmailTaken(err: unknown): boolean {
+  const e = err as { code?: string; constraint?: string };
+  return e?.code === '23505' && e.constraint === 'idx_users_email_active';
 }
 
 /**
@@ -62,7 +86,7 @@ async function create(input: CreateUserInput): Promise<User> {
 }
 
 /**
- * Called on every successful OTP / Google login: marks the phone verified
+ * Called on every successful OTP / Google login: marks the account verified
  * and bumps last_active_at. Returns the fresh row.
  */
 async function recordLogin(userId: string): Promise<User> {
@@ -80,11 +104,15 @@ async function recordLogin(userId: string): Promise<User> {
   return UserModel.fromRow(result.rows[0]);
 }
 
-/** Columns PATCH /users/me may change. emailHash null clears the email. */
+/**
+ * Columns PATCH /users/me may change. `verifiedEmail` sets email, email_hash
+ * and email_verified_at = NOW() together (the caller has checked an OTP);
+ * null clears all three.
+ */
 export interface ProfilePatch {
   fullName?:          string;
   preferredLanguage?: PreferredLanguage;
-  emailHash?:         string | null;
+  verifiedEmail?:     { email: string; emailHash: string } | null;
 }
 
 /**
@@ -93,10 +121,9 @@ export interface ProfilePatch {
  * Returns null when the user doesn't exist (or is soft-deleted).
  */
 async function updateProfile(id: string, patch: ProfilePatch): Promise<User | null> {
-  const columns: Array<[keyof ProfilePatch, string]> = [
+  const columns: Array<['fullName' | 'preferredLanguage', string]> = [
     ['fullName',          'full_name'],
     ['preferredLanguage', 'preferred_language'],
-    ['emailHash',         'email_hash'],
   ];
   const sets: string[] = [];
   const values: unknown[] = [];
@@ -105,6 +132,14 @@ async function updateProfile(id: string, patch: ProfilePatch): Promise<User | nu
       values.push(patch[key]);
       sets.push(`${column} = $${values.length}`);
     }
+  }
+  if (patch.verifiedEmail === null) {
+    sets.push('email = NULL', 'email_hash = NULL', 'email_verified_at = NULL');
+  } else if (patch.verifiedEmail !== undefined) {
+    values.push(patch.verifiedEmail.email);
+    sets.push(`email = $${values.length}`);
+    values.push(patch.verifiedEmail.emailHash);
+    sets.push(`email_hash = $${values.length}`, 'email_verified_at = NOW()');
   }
   if (sets.length === 0) return findById(id);
 
@@ -122,6 +157,7 @@ export const userRepository = {
   findByPhone,
   findById,
   findByEmailHash,
+  findByEmail,
   create,
   recordLogin,
   updateProfile,

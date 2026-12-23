@@ -108,7 +108,7 @@ Every URL below is the full URL the browser sends.
 
 | Check | Exists today? | Path / fields / casing |
 |---|---|---|
-| auth `request-otp`, `verify-otp`, `refresh`, `logout`, `google` | **Yes** | Paths and bodies match. Every error code the login page checks is real: `RATE_LIMITED` 429, `ACCOUNT_SUSPENDED` 403, `OTP_EXPIRED` 410, `INVALID_OTP` 401, `TOO_MANY_ATTEMPTS` 429, `GOOGLE_NOT_LINKED` 404. The local snake `VerifyOtpResponse` matches the wire. |
+| auth `request-otp`, `verify-otp`, `request-email-otp`, `verify-email-otp`, `refresh`, `logout`, `google` | **Yes** | Paths and bodies match. Every error code the login page checks is real: `RATE_LIMITED` 429, `ACCOUNT_SUSPENDED` 403, `OTP_EXPIRED` 410, `INVALID_OTP` 401, `TOO_MANY_ATTEMPTS` 429, `GOOGLE_NOT_LINKED` 404. The local snake `VerifyOtpResponse` matches the wire. |
 | `GET /users/me` | **Yes** | Path matches. **Shape doesn't** (F10): `data.user` vs `data`. The nested user is camel (F9). |
 | `GET /users/me/contacts` | No | Not called by the frontend. The `emergency_contacts` table exists (Ananya has 3 seeded) and `CreateContactSchema` is already snake (`contact_name`, `contact_phone`, `notify_on_sos`…). |
 | dashboard `GET /scores?lat&lng` | No | The unmounted `maps.routes.ts:91` has `GET /maps/score?lat&lng&hour`: **different path**. Scores are stored **per location** (10 seeded) and time window, not per coordinate, so "score at a clicked point" needs a nearest-location rule (Decision D3). |
@@ -377,9 +377,9 @@ Removed: `/maps/geocode`, `/maps/score` (replaced by `/scores`). `/maps/search` 
 Same envelope and error rules as section 9. A body-level validation issue (unknown key, empty body) is reported under `fields["(body)"]`. Unauthenticated → 401 `MISSING_TOKEN` / `TOKEN_EXPIRED` / `INVALID_TOKEN`.
 
 ### `GET /users/me`, `PATCH /users/me` (session)
-PATCH body: any of `full_name` (2–100, letters incl. Devanagari), `preferred_language` (`en|hi|mr`), `email` (string sets it, stored only as a SHA-256 hash; `null` clears it). `role` or `phone` → 400 with `fields.role` / `fields.phone` "cannot be changed here"; any other key → 400.
+PATCH body: any of `full_name` (2–100, letters incl. Devanagari), `preferred_language` (`en|hi|mr`), `email` + `email_otp` (section 14: the code `POST /auth/request-email-otp` sent to that address; without `email_otp` → 400 `fields.email_otp`), or `email: null` to remove it. Errors for `email`: 400 `INVALID_OTP` (400 here, not 401, so the web client doesn't treat it as an expired session), 410 `OTP_EXPIRED`, 429 `TOO_MANY_ATTEMPTS`, 409 `EMAIL_IN_USE` (verified on another account; accounts are never merged), 409 `LOGIN_METHOD_REQUIRED` (removing the only login method of an email-only account). `role` or `phone` → 400 with `fields.role` / `fields.phone` "cannot be changed here"; any other key → 400.
 ```
-user {id, phone, full_name, role, preferred_language, is_verified, has_email, profile_photo_url, created_at, last_active_at}
+user {id, phone (null for an email-only account), email (verified address or null), full_name, role, preferred_language, is_verified, has_email, profile_photo_url, created_at, last_active_at}
 ```
 (The `user` inside the auth responses is still camelCase via `UserModel.toProfile`; the web client camelises both, so either works.)
 
@@ -525,7 +525,7 @@ Public, 120 requests/min per IP, `Cache-Control: no-store`. `ticket` must be a U
 
 | Event | Marker |
 |---|---|
-| verify-otp / google / refresh succeed | set (renewed for 7 days) |
+| verify-otp / verify-email-otp / google / refresh succeed | set (renewed for 7 days) |
 | logout, failed refresh, `/users/me` 401 | cleared |
 
 **`middleware.ts` (Edge, no JWT verification).** "Has session" = `access_token` cookie OR `sp_session=1`.
@@ -557,10 +557,31 @@ Measured: 2 document loads, 0 HTTP redirects, stable for 20 s. The api-client ne
 - `authenticate`, `optionalAuthenticate` and the socket handshake check both keys. A denied token gets 401 `TOKEN_REVOKED`. The check fails open if Redis is down.
 
 **OTP limits.**
-- `otp:requests:{phone}` is a fixed 1-hour window: the TTL is set only when the counter is created (Lua INCR). The limit is 5 per hour, error `RATE_LIMITED`.
+- `otp:requests:{phone}` is a fixed 1-hour window: the TTL is set only when the counter is created (Lua INCR). The limit is 5 per hour, error `RATE_LIMITED`. Email uses the same rules per address (section 14).
+- A correct code is consumed with one Lua GET+DEL (`redis.deleteIfEquals`), so two concurrent verifications of one code give one session; the other gets 410 `OTP_EXPIRED`. This applies to phone and email.
 - `otp:cooldown:{phone}` (SET NX EX 60): a send within 60 s gets **429 `OTP_COOLDOWN`** with a `Retry-After` header and isn't counted. The login page then moves to the OTP step, because the earlier code is still valid.
 
 **Error envelope.**
 - `stack` appears only when `NODE_ENV=development`.
 - Errors the app didn't raise itself (DB/driver errors, Axios errors, bugs) always return 500 `SERVER_ERROR` with a generic message. In development their stack holds only the `at …` frames, so DB messages quoting user input never reach the client.
 - `apps/api/src/middleware/error-handler.ts` has tests.
+
+## 14. Email OTP login as built (2026-12-23)
+
+Same OTP rules as the phone flow (one implementation in `services/auth.service.ts`): a 6-digit code valid 5 minutes, 60 s resend cooldown, 5 sends per address per hour (fixed window), 5 wrong codes → the address is locked for 15 minutes. Per IP: 10 requests per hour and 20 verifications per 15 minutes, counted separately from the phone endpoints.
+
+**Address rules (`emailSchema`).** Trimmed and lowercased first, so one inbox is always one account. More than 320 characters → refused before anything else. Otherwise: at most 254 characters, a local part of at most 64, a host-name domain with a 2+ letter TLD (no IP literals), and no disposable or reserved domain (mailinator, yopmail, 10minutemail…, `example.com/net/org`, `.test`, `.example`, `.invalid`, `.localhost`, `.local`). Failures → 400 `VALIDATION_ERROR` with `fields.email`.
+
+### `POST /auth/request-email-otp` `{email}`
+200 `{message: "OTP sent", expires_in: 300, retry_after: 60}`, whether or not the address has an account, and also for a suspended one: the endpoint never looks the address up. 429 `OTP_COOLDOWN` (+ `Retry-After`), 429 `RATE_LIMITED` (address or IP), 503 `EMAIL_FAILED` (delivery failed; the code and cooldown are rolled back). None of these depend on whether an account exists.
+
+### `POST /auth/verify-email-otp` `{email, otp}`
+Same response, status codes and cookies as `verify-otp`: 201 + `is_new_user: true` when it created the account, else 200; httpOnly `access_token` / `refresh_token`; no token strings in the body for browser requests (with `Origin`). Errors: 410 `OTP_EXPIRED` (none on file, expired, or already used), 401 `INVALID_OTP`, 429 `TOO_MANY_ATTEMPTS`, 403 `ACCOUNT_SUSPENDED` (only after a correct code, i.e. only to whoever reads that inbox). Refresh rotation, reuse detection and "logout kills the access token" (section 13) are unchanged and apply to these sessions as well.
+
+**Accounts.** The account is found by verified email, case-insensitively (`idx_users_email_active` on `lower(email)`). A new address creates an email-only account: `phone` NULL, `email` + `email_verified_at` set, `email_hash = sha256(email)` (Google sign-in looks accounts up by it), name `New User <4 hex>`. A phone account and an email account of the same person are never merged automatically; the phone account can add the email on the profile (`PATCH /users/me`, section 10). If the address is already verified on another account → 409 `EMAIL_IN_USE`.
+
+**Schema (migration 014).** `users.phone` is nullable. New columns `email` (lowercase CHECK) and `email_verified_at`. CHECKs `users_email_verified` (an email is always verified) and `users_has_login_method` (phone or email). The phone uniqueness and E.164 rules still apply to every non-NULL phone.
+
+**Delivery (`lib/mailer.ts`, `EMAIL_PROVIDER`).** `console` (development default) prints a boxed "EMAIL (EMAIL_PROVIDER=console, not actually sent)" block in the API terminal. `smtp` (production default; `console` is refused in production) sends with nodemailer, using `SMTP_HOST`, `SMTP_PORT` (465 = TLS, else STARTTLS), `SMTP_USER`/`SMTP_PASS` and `EMAIL_FROM`. nodemailer is loaded on first use and is not a dependency: `npm i nodemailer -w safepune-api` where smtp is used.
+
+**Redis keys.** `otp:email:{h}`, `otp:attempts:email:{h}`, `otp:requests:email:{h}`, `otp:cooldown:email:{h}`, with `h = sha256(address)`, so no address appears in key names. Logs show `email: "sha256:<12 hex>"`, never the address.

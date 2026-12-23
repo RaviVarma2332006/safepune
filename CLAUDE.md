@@ -11,6 +11,7 @@ Monorepo: npm workspaces + turbo. `apps/api` (Express + TypeScript, PostgreSQL/P
 
 - `npm run check` = both typechecks + API tests (needs Docker up). `npm run preflight` (`scripts/preflight.js`) = pre-demo PASS/FAIL checks against the running stack; keep it in step with the demo script in `docs/demo-script.md`. `npm run demo:reset` (`scripts/demo-reset.js`) puts the demo accounts back; test reports must start with `[TEST]` so it can remove them.
 - Auth responses to browser requests (with an `Origin` header) carry no token strings in the body; keep it that way.
+- Login is by phone OTP or email OTP; both share one OTP implementation in `services/auth.service.ts` (keep their limits identical). `users.phone` can be NULL (email-only accounts, migration 014): never assume a user has a phone. `request-email-otp` must not look up accounts or answer differently for known addresses (no enumeration). Accounts are never merged; an email is stored only after an OTP proves it. Never log raw email addresses (log `sha256:` prefixes).
 - Route planning (`services/routes.service.ts`) runs in a per-process queue and must fail soft or with a typed error, never a generic 500 (see section 12 of `docs/api-contract.md`). Every 5xx is written to `apps/api/logs/error.log` (git-ignored); look there by correlation id. `npm run demo:warm` pre-caches the demo routes; keep its pairs in step with `docs/demo-script.md`.
 
 ## PWA

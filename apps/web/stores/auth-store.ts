@@ -89,12 +89,15 @@ export type PreferredLanguage = 'en' | 'mr' | 'hi';
  */
 export interface AuthUser {
   id:                string;
-  phone:             string;
+  /** E.164; null for an account created by email login. */
+  phone:             string | null;
+  /** The verified email address (email login / added on the profile), or null. */
+  email?:            string | null;
   fullName:          string;
   role:              UserRole;
   preferredLanguage: PreferredLanguage;
   isVerified:        boolean;
-  /** GET/PATCH /users/me: whether an email is on file (only its hash is stored). */
+  /** GET/PATCH /users/me: whether an email is on file (also true for an older, hash-only one). */
   hasEmail?:         boolean;
   profilePhotoUrl:   string | null;
   createdAt:         string; // ISO 8601 — serialised as string in sessionStorage

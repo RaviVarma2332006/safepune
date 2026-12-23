@@ -73,7 +73,9 @@ Before and after a demo, run `npm run demo:reset`. It clears the OTP limits of t
 
 ## Demo accounts and OTP login
 
-Login is by phone number and a one-time code. In development `SMS_PROVIDER=console`, so no SMS is sent: the code is printed in a boxed "SMS (SMS_PROVIDER=console, not actually sent)" block in the API terminal (the `npm run dev` output). The API rate-limits OTP requests per phone, with a 60-second cooldown between codes, so don't request codes in a fast loop.
+Login is by phone number or email address and a one-time code (the Phone / Email tabs on the login page). In development `SMS_PROVIDER=console` and `EMAIL_PROVIDER=console`, so nothing is sent: the code is printed in a boxed "SMS (SMS_PROVIDER=console, not actually sent)" or "EMAIL (EMAIL_PROVIDER=console, not actually sent)" block in the API terminal (the `npm run dev` output). The API rate-limits OTP requests per phone and per address, with a 60-second cooldown between codes, so don't request codes in a fast loop.
+
+An email login with a new address creates an email-only account (no phone). A phone account and an email account of the same person stay separate; to use both, add the email on the Profile page (it is verified with a code, and refused if another account already has it).
 
 | Phone | Name | Role | Notes |
 |---|---|---|---|
@@ -107,10 +109,13 @@ Every variable is listed with a comment in [apps/api/.env.example](apps/api/.env
 | `JWT_SECRET` | api | Token signing secret, at least 32 characters |
 | `CORS_ORIGINS` | api | Allowed web origins (`http://localhost:3000`) |
 | `SMS_PROVIDER` | api | `console` in development, `sns` in production |
+| `EMAIL_PROVIDER` | api | `console` in development, `smtp` in production (refuses `console` there) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | api | SMTP server and sender for `EMAIL_PROVIDER=smtp`; needs `npm i nodemailer -w safepune-api` (not installed by default) |
 | `ROUTING_PROVIDER` | api | `osm` (public Valhalla, default) or `google` (Routes API, needs billing) |
 | `GEOCODER_USER_AGENT` | api | User-Agent sent to Photon/Nominatim |
 | `NEXT_PUBLIC_API_URL` | web | API base URL (`http://localhost:5000/api`) |
 | `NEXT_PUBLIC_GOOGLE_MAPS_KEY` | web | Browser key for the Maps JavaScript API |
+| `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | web | Google Sign-In client id; empty hides the "Continue with Google" button |
 
 Restart `npm run dev` after changing an env file. `NEXT_PUBLIC_*` values are inlined at build time.
 
@@ -131,13 +136,14 @@ Web linting is not configured: there is no ESLint config, so `next lint` would o
 - **Maps watermark.** Without billing on the Google Cloud project, the map shows a "for development purposes only" watermark.
 - **Sample data.** The crime and heatmap data is synthetic: 558 generated incidents plus a few hand-written seed records. It is not real Pune police data, and the scores are only as good as this data.
 - **Public routing and search servers.** Routing uses the public Valhalla server, and search uses the public Photon and Nominatim instances. They have fair-use limits and are not meant for production traffic. The Google Routes provider exists but needs billing.
-- **SMS.** In development, SMS messages (OTP codes and SOS alerts) are printed to the API console and not sent.
+- **SMS and email.** In development, SMS messages (OTP codes and SOS alerts) and OTP emails are printed to the API console and not sent. `EMAIL_PROVIDER=smtp` needs nodemailer installed (`npm i nodemailer -w safepune-api`); it is loaded only when used.
+- **No account merging.** Signing in by email with a new address creates a separate account; a phone account and an email account of the same person are not merged. An email-only account has no phone number and can't add one yet (there is no phone-linking endpoint).
 - **No push notifications.** There is no FCM or web push; SOS contacts are reached by SMS only.
 - **No media upload.** Reports are text and location only, with no photos or audio.
 - **No moderation UI.** User reports are stored without a moderation screen; the moderator roles exist in the data but have no UI.
 - **Stale fallback scores.** When live scoring fails, the API falls back to stored scores, which can be out of date.
 - **No onboarding.** New users go straight to the app; there is no `/onboarding` page.
-- **OTP limits.** At most 5 codes per phone per hour, one per minute, and 10 per network per hour. `npm run demo:reset` clears the per-phone limits; the per-network limit lives in the API process and resets when `npm run dev` restarts.
+- **OTP limits.** At most 5 codes per phone (or email address) per hour, one per minute, and 10 per network per hour. `npm run demo:reset` clears the per-phone limits; the per-network limit lives in the API process and resets when `npm run dev` restarts.
 - **Slow public servers.** Route suggestions call the public Valhalla server one request per second. Each API process plans 2 routes at a time and queues the rest (the page shows the position), so with many people planning at once a request can wait 20–30 s; the page offers Retry after 20 s and gives up at 30 s. The queue is per process, so with several API instances each has its own.
 - **Build needs internet.** The web build downloads its Google Fonts at build time (`next/font/google`); an offline build fails.
 - **Billing dialog on phones.** Without billing, Google shows a "can't load Google Maps correctly" dialog; on a phone the app's top bar covers the top of its OK button (tap its lower edge).

@@ -3,19 +3,24 @@
  * =======================
  * LOCATION: apps/web/app/login/page.tsx
  *
- * Two-step OTP authentication screen.
+ * Two-step OTP authentication screen, by phone or by email (Phone / Email
+ * tabs on step 1; both use the same OTP step, cooldown and error states).
  *
  * STEP 1 — PHONE ENTRY:
  *   A single +91 prefixed phone input. On submit calls
  *   POST /api/v1/auth/request-otp. A 60-second resend
  *   cooldown is enforced client-side after each successful send.
  *
+ * STEP 1 — EMAIL ENTRY:
+ *   An email input (trimmed + lowercased). POST /api/v1/auth/request-email-otp.
+ *   The API answers the same whether or not the address has an account.
+ *
  * STEP 2 — OTP ENTRY:
  *   Six individual digit boxes. Focus auto-advances on digit
  *   entry and retreats on backspace. Paste of a 6-digit string
  *   fills all boxes at once. On auto-complete (all 6 digits
  *   filled) the form submits automatically without a button tap.
- *   Calls POST /api/v1/auth/verify-otp.
+ *   Calls POST /api/v1/auth/verify-otp or /verify-email-otp.
  *
  * ON SUCCESS:
  *   - authStore.setSession(user) populates the Zustand store
@@ -24,7 +29,8 @@
  *     (withCredentials: true in Axios)
  *
  * SECONDARY AUTH:
- *   Google Sign-In button is shown on step 1.
+ *   Google Sign-In button is shown on step 1, only when
+ *   NEXT_PUBLIC_GOOGLE_CLIENT_ID is set (otherwise no button, no "or" divider).
  *   It calls POST /api/v1/auth/google with the Google ID token.
  *   If the account is not linked (404 GOOGLE_NOT_LINKED) we
  *   surface a contextual error — no silent failure.
@@ -56,6 +62,7 @@ import Link from 'next/link';
 import {
   apiPost,
   getApiErrorMessage,
+  getApiFieldErrors,
   isApiError,
 } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/auth-store';
@@ -70,12 +77,44 @@ import { safeReturnTo } from '@/lib/auth-session';
 const OTP_LENGTH             = 6;
 const RESEND_COOLDOWN_S      = 60;
 const PHONE_REGEX            = /^[6-9]\d{9}$/; // 10 digits, starts with 6–9
+/** Client-side sanity check only; the API (EmailSchema) has the real rules. */
+const EMAIL_REGEX            = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
+const EMAIL_MAX              = 254;
+/** Inlined at build time; empty = Google Sign-In not configured. */
+const GOOGLE_CLIENT_ID       = (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? '').trim();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 2 — TYPES
 // ─────────────────────────────────────────────────────────────────────────────
 
 type Step = 'phone' | 'otp';
+type Channel = 'phone' | 'email';
+
+/** Where the code went: an E.164 phone or a normalised email address. */
+interface OtpTarget {
+  channel: Channel;
+  value:   string;
+}
+
+/** Per-channel endpoints and wording shared by the OTP step. */
+const CHANNEL = {
+  phone: {
+    request:  '/auth/request-otp',
+    verify:   '/auth/verify-otp',
+    body:     (value: string) => ({ phone: value }),
+    where:    'SMS',
+    lockedAs: 'number',
+    change:   'Change number',
+  },
+  email: {
+    request:  '/auth/request-email-otp',
+    verify:   '/auth/verify-email-otp',
+    body:     (value: string) => ({ email: value }),
+    where:    'email',
+    lockedAs: 'address',
+    change:   'Change email',
+  },
+} as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 3 — SMALL SHARED COMPONENTS
@@ -264,16 +303,107 @@ function PhoneStep({ onSuccess }: PhoneStepProps) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// SECTION 4b — EMAIL STEP
+// ─────────────────────────────────────────────────────────────────────────────
+
+function EmailStep({ onSuccess }: { onSuccess: (email: string) => void }) {
+  const [email,   setEmail]   = useState('');
+  const [error,   setError]   = useState('');
+  const [loading, setLoading] = useState(false);
+  const inputRef              = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+
+    const cleaned = email.trim().toLowerCase();
+    if (cleaned.length > EMAIL_MAX || !EMAIL_REGEX.test(cleaned)) {
+      setError('Enter a valid email address, e.g. name@gmail.com.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await apiPost<RequestOtpResponse>(CHANNEL.email.request, CHANNEL.email.body(cleaned));
+      onSuccess(cleaned);
+    } catch (err) {
+      if (isApiError(err, 'OTP_COOLDOWN')) {
+        // A code was sent less than a minute ago and is still valid: go and enter it.
+        onSuccess(cleaned);
+      } else if (isApiError(err, 'RATE_LIMITED')) {
+        setError('Too many codes requested. Please wait an hour before trying again.');
+      } else if (isApiError(err, 'VALIDATION_ERROR')) {
+        setError(getApiFieldErrors(err).email ?? 'Enter a valid email address.');
+      } else {
+        setError(getApiErrorMessage(err));
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor="email" className="text-sm font-medium text-gray-400">
+          Email address
+        </label>
+        <input
+          ref={inputRef}
+          id="email"
+          name="email"
+          type="email"
+          inputMode="email"
+          autoComplete="email"
+          autoCapitalize="none"
+          spellCheck={false}
+          maxLength={EMAIL_MAX}
+          value={email}
+          onChange={(e) => { setEmail(e.target.value); if (error) setError(''); }}
+          placeholder="name@gmail.com"
+          aria-describedby={error ? 'email-error' : undefined}
+          aria-invalid={!!error}
+          className={[
+            'rounded-xl border border-white/10 bg-[#161B25] px-4 py-3.5 text-base text-gray-100',
+            'placeholder:text-gray-600 outline-none transition-all',
+            'focus:border-violet-500/60 focus:ring-1 focus:ring-violet-500/30',
+          ].join(' ')}
+        />
+        {error && (
+          <p id="email-error" className="text-xs text-red-400 leading-snug" role="alert" aria-live="assertive">
+            {error}
+          </p>
+        )}
+      </div>
+
+      <PrimaryButton loading={loading} disabled={!email.includes('@')}>
+        Send code
+      </PrimaryButton>
+
+      <p className="text-xs text-center text-gray-600 leading-relaxed">
+        A 6-digit code will be sent to this address. Check your spam folder if it
+        doesn&apos;t arrive within a minute.
+      </p>
+    </form>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // SECTION 5 — OTP STEP
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface OtpStepProps {
-  phone:       string;
+  target:      OtpTarget;
   onSuccess:   (user: AuthUser, isNewUser: boolean) => void;
-  onChangePhone: () => void;
+  onChangeTarget: () => void;
 }
 
-function OtpStep({ phone, onSuccess, onChangePhone }: OtpStepProps) {
+function OtpStep({ target, onSuccess, onChangeTarget }: OtpStepProps) {
+  const ch = CHANNEL[target.channel];
   const [digits,    setDigits]    = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [error,     setError]     = useState('');
   const [loading,   setLoading]   = useState(false);
@@ -308,8 +438,8 @@ function OtpStep({ phone, onSuccess, onChangePhone }: OtpStepProps) {
     setError('');
     setLoading(true);
     try {
-      const result = await apiPost<VerifyOtpResponse>('/auth/verify-otp', {
-        phone,
+      const result = await apiPost<VerifyOtpResponse>(ch.verify, {
+        ...ch.body(target.value),
         otp,
       });
       onSuccess(result.user, result.isNewUser);
@@ -321,9 +451,9 @@ function OtpStep({ phone, onSuccess, onChangePhone }: OtpStepProps) {
       if (isApiError(err, 'OTP_EXPIRED')) {
         setError('This OTP has expired. Request a new one below.');
       } else if (isApiError(err, 'INVALID_OTP')) {
-        setError('Incorrect code. Check the SMS and try again.');
+        setError(`Incorrect code. Check the ${ch.where} and try again.`);
       } else if (isApiError(err, 'TOO_MANY_ATTEMPTS')) {
-        setError('Too many incorrect attempts. This number is locked for 15 minutes.');
+        setError(`Too many incorrect attempts. This ${ch.lockedAs} is locked for 15 minutes.`);
       } else {
         setError(getApiErrorMessage(err));
       }
@@ -402,11 +532,15 @@ function OtpStep({ phone, onSuccess, onChangePhone }: OtpStepProps) {
     setDigits(Array(OTP_LENGTH).fill(''));
     autoSubmitRef.current = false;
     try {
-      await apiPost<RequestOtpResponse>('/auth/request-otp', { phone });
+      await apiPost<RequestOtpResponse>(ch.request, ch.body(target.value));
       setCooldown(RESEND_COOLDOWN_S);
       inputRefs.current[0]?.focus();
     } catch (err) {
-      setError(getApiErrorMessage(err));
+      if (isApiError(err, 'RATE_LIMITED')) {
+        setError('Too many codes requested. Please wait an hour before trying again.');
+      } else {
+        setError(getApiErrorMessage(err));
+      }
     } finally {
       setResending(false);
     }
@@ -484,10 +618,10 @@ function OtpStep({ phone, onSuccess, onChangePhone }: OtpStepProps) {
       <div className="flex items-center justify-between text-sm">
         <button
           type="button"
-          onClick={onChangePhone}
+          onClick={onChangeTarget}
           className="text-gray-500 hover:text-gray-300 transition-colors"
         >
-          Change number
+          {ch.change}
         </button>
 
         <button
@@ -530,7 +664,8 @@ function GoogleButton({ onSuccess, onError }: GoogleButtonProps) {
     // The SDK must be loaded in app/layout.tsx:
     //   <Script src="https://accounts.google.com/gsi/client" />
     if (typeof window === 'undefined' || !(window as unknown as { google?: { accounts?: { id?: { initialize: (config: unknown) => void; prompt: () => void } } } }).google?.accounts?.id) {
-      onError('Google Sign-In is not available. Please use OTP instead.');
+      // Only reachable when a client id is configured (the button is hidden otherwise).
+      onError('Google Sign-In could not load. Please sign in with a code instead.');
       return;
     }
 
@@ -548,7 +683,7 @@ function GoogleButton({ onSuccess, onError }: GoogleButtonProps) {
     setLoading(true);
 
     googleAccounts.initialize({
-      client_id: process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID,
+      client_id: GOOGLE_CLIENT_ID,
       callback:  async (response: { credential?: string }) => {
         if (!response.credential) {
           setLoading(false);
@@ -623,7 +758,8 @@ function LoginPageContent() {
   const isAuth       = useAuthStore((s) => s.isAuthenticated);
 
   const [step,         setStep]         = useState<Step>('phone');
-  const [phone,        setPhone]        = useState('');
+  const [channel,      setChannel]      = useState<Channel>('phone');
+  const [target,       setTarget]       = useState<OtpTarget>({ channel: 'phone', value: '' });
   const [globalError,  setGlobalError]  = useState('');
 
   // If already authenticated, skip login
@@ -633,8 +769,8 @@ function LoginPageContent() {
     }
   }, [isAuth, router, searchParams]);
 
-  const handlePhoneSuccess = (verifiedPhone: string) => {
-    setPhone(verifiedPhone);
+  const handleCodeSent = (sentTo: OtpTarget) => {
+    setTarget(sentTo);
     setGlobalError('');
     setStep('otp');
   };
@@ -714,11 +850,11 @@ function LoginPageContent() {
               </h1>
               <p className="mt-1.5 text-sm text-gray-500 leading-relaxed">
                 {step === 'phone'
-                  ? 'Sign in with your Indian mobile number'
+                  ? (channel === 'phone' ? 'Sign in with your Indian mobile number' : 'Sign in with your email address')
                   : (
                     <>
                       We sent a 6-digit code to{' '}
-                      <span className="text-gray-300 font-mono">{phone}</span>
+                      <span className="text-gray-300 font-mono break-all">{target.value}</span>
                     </>
                   )}
               </p>
@@ -730,31 +866,62 @@ function LoginPageContent() {
 
           {/* ── Step content ───────────────────────────────────────────── */}
           <section
-            aria-label={step === 'phone' ? 'Phone number entry' : 'OTP verification'}
+            aria-label={step === 'phone' ? (channel === 'phone' ? 'Phone number entry' : 'Email entry') : 'OTP verification'}
             className="flex flex-col gap-5"
           >
             {step === 'phone' ? (
               <>
-                <PhoneStep onSuccess={handlePhoneSuccess} />
-
-                {/* Divider */}
-                <div className="flex items-center gap-3" aria-hidden="true">
-                  <div className="flex-1 h-px bg-white/[0.06]" />
-                  <span className="text-xs text-gray-600 font-medium">or</span>
-                  <div className="flex-1 h-px bg-white/[0.06]" />
+                {/* Phone / Email tabs */}
+                <div role="tablist" aria-label="Sign in with" className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.04] p-1">
+                  {(['phone', 'email'] as const).map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      role="tab"
+                      id={`tab-${c}`}
+                      aria-selected={channel === c}
+                      aria-controls="login-panel"
+                      onClick={() => { setChannel(c); setGlobalError(''); }}
+                      className={[
+                        'h-9 rounded-lg text-sm font-medium transition-colors',
+                        'focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500',
+                        channel === c ? 'bg-violet-600 text-white' : 'text-gray-400 hover:text-gray-200',
+                      ].join(' ')}
+                    >
+                      {c === 'phone' ? 'Phone' : 'Email'}
+                    </button>
+                  ))}
                 </div>
 
-                {/* Google */}
-                <GoogleButton
-                  onSuccess={handleGoogleSuccess}
-                  onError={setGlobalError}
-                />
+                <div role="tabpanel" id="login-panel" aria-labelledby={`tab-${channel}`}>
+                  {channel === 'phone'
+                    ? <PhoneStep onSuccess={(value) => handleCodeSent({ channel: 'phone', value })} />
+                    : <EmailStep onSuccess={(value) => handleCodeSent({ channel: 'email', value })} />}
+                </div>
+
+                {GOOGLE_CLIENT_ID && (
+                  <>
+                    {/* Divider */}
+                    <div className="flex items-center gap-3" aria-hidden="true">
+                      <div className="flex-1 h-px bg-white/[0.06]" />
+                      <span className="text-xs text-gray-600 font-medium">or</span>
+                      <div className="flex-1 h-px bg-white/[0.06]" />
+                    </div>
+
+                    {/* Google */}
+                    <GoogleButton
+                      onSuccess={handleGoogleSuccess}
+                      onError={setGlobalError}
+                    />
+                  </>
+                )}
               </>
             ) : (
               <OtpStep
-                phone={phone}
+                target={target}
                 onSuccess={handleOtpSuccess}
-                onChangePhone={() => {
+                onChangeTarget={() => {
+                  setChannel(target.channel);
                   setStep('phone');
                   setGlobalError('');
                 }}

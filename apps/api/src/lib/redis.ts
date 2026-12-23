@@ -295,6 +295,27 @@ async function setNx(key: string, value: string, ttlSecs: number): Promise<boole
   }
 }
 
+const DELETE_IF_EQUALS = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0`;
+
+/**
+ * Atomically delete `key` only if it holds exactly `expected` (GET + DEL in
+ * one Lua call). Of several concurrent callers with the right value exactly
+ * one gets true: used to consume an OTP so it can only be redeemed once.
+ * Fails closed (false) if Redis is down.
+ */
+async function deleteIfEquals(key: string, expected: string): Promise<boolean> {
+  try {
+    return Number(await client.eval(DELETE_IF_EQUALS, 1, key, expected)) === 1;
+  } catch (err) {
+    console.error(`[redis] deleteIfEquals("${key}") failed:`, (err as Error).message);
+    return false;
+  }
+}
+
 /**
  * Delete all keys matching a pattern.
  * Uses SCAN to avoid blocking the Redis server.
@@ -397,6 +418,7 @@ export const redis = {
   ttl,
   incr,
   setNx,
+  deleteIfEquals,
   deletePattern,
   checkConnection,
   closeConnection,

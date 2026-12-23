@@ -18,7 +18,8 @@
 import { ApiError } from '@/lib/errors';
 import { UserModel } from '@/models/user.model';
 import { contactsRepository } from '@/repositories/contacts.repository';
-import { ProfilePatch, userRepository } from '@/repositories/user.repository';
+import { ProfilePatch, isEmailTaken, userRepository } from '@/repositories/user.repository';
+import { AuthContext, InvalidOtpError, authService } from '@/services/auth.service';
 import { db } from '@/lib/db';
 import type { CreateContactBody, UpdateContactBody, UpdateUserBody } from '@/schemas/user.schema';
 import { EmergencyContact, User } from '@/types/user.types';
@@ -64,20 +65,49 @@ async function getMe(userId: string): Promise<User> {
   return user;
 }
 
-async function updateMe(userId: string, body: UpdateUserBody): Promise<User> {
-  await getMe(userId);
+/**
+ * PATCH /users/me. Adding or changing the email needs the OTP that
+ * POST /auth/request-email-otp sent to that address (checked and consumed
+ * here, with the same attempt limit as email login), so only verified
+ * addresses are ever stored. An address already verified on another
+ * account is refused (409 EMAIL_IN_USE): accounts are never merged. The
+ * email can't be removed when it is the account's only way to log in.
+ */
+async function updateMe(userId: string, body: UpdateUserBody, context: AuthContext = {}): Promise<User> {
+  const me = await getMe(userId);
 
   const patch: ProfilePatch = {
     fullName:          body.full_name,
     preferredLanguage: body.preferred_language,
   };
-  if (body.email !== undefined) {
-    patch.emailHash = body.email === null ? null : UserModel.hashEmail(body.email);
+  if (body.email === null) {
+    if (!me.phone) {
+      throw new ApiError(409, 'LOGIN_METHOD_REQUIRED', 'This email is how you sign in, so it cannot be removed');
+    }
+    patch.verifiedEmail = null;
+  } else if (body.email !== undefined && body.email !== me.email) {
+    // The schema requires email_otp whenever email is a string. A wrong code
+    // is 400 here, not login's 401: a 401 on a session endpoint means
+    // "session expired" to the web client (refresh + replay, then log out).
+    try {
+      await authService.consumeEmailOtp(body.email, body.email_otp ?? '', context);
+    } catch (err) {
+      if (err instanceof InvalidOtpError) throw new ApiError(400, 'INVALID_OTP', err.message);
+      throw err;
+    }
+    patch.verifiedEmail = { email: body.email, emailHash: UserModel.hashEmail(body.email) };
   }
 
-  const updated = await userRepository.updateProfile(userId, patch);
-  if (!updated) throw new UserNotFoundError();
-  return updated;
+  try {
+    const updated = await userRepository.updateProfile(userId, patch);
+    if (!updated) throw new UserNotFoundError();
+    return updated;
+  } catch (err) {
+    if (isEmailTaken(err)) {
+      throw new ApiError(409, 'EMAIL_IN_USE', 'This email address is already used by another SafePune account');
+    }
+    throw err;
+  }
 }
 
 // ── Contacts ─────────────────────────────────────────────────────────────────

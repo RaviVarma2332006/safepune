@@ -51,8 +51,22 @@ export function normaliseIndianPhone(raw: string): string {
   return raw.trim();
 }
 
-export function updateMe(input: { fullName?: string; preferredLanguage?: PreferredLanguage }): Promise<{ user: AuthUser }> {
+/**
+ * PATCH /users/me. Setting an email needs emailOtp, the code that
+ * requestEmailCode() sent to it; email: null removes it.
+ */
+export function updateMe(input: {
+  fullName?:          string;
+  preferredLanguage?: PreferredLanguage;
+  email?:             string | null;
+  emailOtp?:          string;
+}): Promise<{ user: AuthUser }> {
   return apiPatch<{ user: AuthUser }>('/users/me', input);
+}
+
+/** POST /auth/request-email-otp: mail a 6-digit code to an address (login, or adding it to the profile). */
+export function requestEmailCode(email: string): Promise<{ message: string; expiresIn: number; retryAfter: number }> {
+  return apiPost<{ message: string; expiresIn: number; retryAfter: number }>('/auth/request-email-otp', { email });
 }
 
 export function fetchContacts(signal?: AbortSignal): Promise<ContactsResponse> {

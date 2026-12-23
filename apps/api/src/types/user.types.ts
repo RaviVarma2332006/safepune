@@ -61,8 +61,10 @@ export enum ContactRelationship {
  */
 export interface User {
   id:                string;    // UUID primary key
-  phone:             string;    // E.164 format: +919876543210
-  emailHash:         string | null;  // SHA-256 of raw email (never store raw)
+  phone:             string | null;  // E.164 format: +919876543210. NULL for email-only accounts
+  email:             string | null;  // Verified, lowercased address (email OTP login)
+  emailVerifiedAt:   Date | null;
+  emailHash:         string | null;  // SHA-256 of the lowercased email (Google sign-in lookup)
   fullName:          string;
   role:              UserRole;
   preferredLanguage: PreferredLanguage;
@@ -82,7 +84,8 @@ export interface User {
  */
 export interface UserProfile {
   id:                string;
-  phone:             string;
+  phone:             string | null;
+  email:             string | null;
   fullName:          string;
   role:              UserRole;
   preferredLanguage: PreferredLanguage;
@@ -138,8 +141,11 @@ export interface SosContactSummary {
 
 // ── Input types (data coming INTO the API) ────────────────────────────────────
 
+/** A new account needs a phone or a verified email (users_has_login_method). */
 export interface CreateUserInput {
-  phone:              string;
+  phone?:             string;
+  /** Verified, lowercased email: also sets email_hash and email_verified_at. */
+  email?:             string;
   fullName:           string;
   preferredLanguage?: PreferredLanguage;
 }
@@ -199,7 +205,9 @@ export interface FindAllUsersOptions extends PaginationOptions {
  */
 export interface UserRow {
   id:                 string;
-  phone:              string;
+  phone:              string | null;
+  email:              string | null;
+  email_verified_at:  Date | null;
   email_hash:         string | null;
   full_name:          string;
   password_hash:      string | null;   // Only accessed in auth service

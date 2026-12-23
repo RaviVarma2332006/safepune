@@ -195,10 +195,13 @@ const instance: AxiosInstance = axios.create({
 });
 
 /** Auth endpoints: their 401s are real answers, never "please refresh". */
-const AUTH_ENDPOINTS = ['/auth/refresh', '/auth/verify-otp', '/auth/google', '/auth/request-otp', '/auth/logout'];
+const AUTH_ENDPOINTS = [
+  '/auth/refresh', '/auth/verify-otp', '/auth/google', '/auth/request-otp', '/auth/logout',
+  '/auth/verify-email-otp', '/auth/request-email-otp',
+];
 
 /** Responses from these issue a fresh session (cookies set by the API). */
-const SESSION_ISSUING_ENDPOINTS = ['/auth/verify-otp', '/auth/google', '/auth/refresh'];
+const SESSION_ISSUING_ENDPOINTS = ['/auth/verify-otp', '/auth/verify-email-otp', '/auth/google', '/auth/refresh'];
 
 function matchesEndpoint(url: string | undefined, endpoints: string[]): boolean {
   if (!url) return false;
