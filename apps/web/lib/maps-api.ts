@@ -99,10 +99,13 @@ export interface EmergencyService {
 }
 
 export interface EmergencyServicesResponse {
+  /** Centre of the requested viewport; distanceM is measured from here. */
   origin:   { lat: number; lng: number };
-  radiusM:  number;
+  bounds:   Bounds;
   type:     EmergencyType;
   count:    number;
+  /** All matches in the viewport per requested kind, even beyond the limit. */
+  totals:   { police?: number; hospital?: number };
   services: EmergencyService[];
 }
 
@@ -138,13 +141,13 @@ export function fetchViewportScores(b: Bounds, signal?: AbortSignal): Promise<Vi
   );
 }
 
+/** Every station inside the viewport, nearest to its centre first (at most 100). */
 export function fetchEmergencyServices(
-  q: { lat: number; lng: number; radiusM: number; type: EmergencyType; limit: number },
-  signal?: AbortSignal,
+  b: Bounds, type: EmergencyType, signal?: AbortSignal,
 ): Promise<EmergencyServicesResponse> {
   return apiGet<EmergencyServicesResponse>(
     '/maps/emergency-services',
-    { lat: c6(q.lat), lng: c6(q.lng), radiusM: q.radiusM, type: q.type, limit: q.limit },
+    { north: c6(b.north), south: c6(b.south), east: c6(b.east), west: c6(b.west), type, limit: 100 },
     { signal },
   );
 }

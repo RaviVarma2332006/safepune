@@ -10,11 +10,12 @@ import { assertInPune, clampBoundsToPune, roundTo, type Bounds } from '@/lib/geo
 import { redis } from '@/lib/redis';
 import { mapsLogger } from '@/lib/logger';
 import { crimeRepository, HEATMAP_TYPE_GROUPS } from '@/repositories/crime.repo';
-import { emergencyRepository } from '@/repositories/emergency.repo';
+import { emergencyRepository, type HospitalRow, type PoliceStationRow } from '@/repositories/emergency.repo';
 import { locationsRepository } from '@/repositories/locations.repo';
 import { scoresService, type CachedResult, type ScoreLevel } from '@/services/scores.service';
 import type { HeatmapType } from '@/schemas/maps.schema';
 
+const EMERGENCY_CACHE_TTL_S = 300;
 const HEATMAP_CACHE_TTL_S = 600;
 const HEATMAP_MAX_POINTS  = 2000;
 const ALT_MAX_CANDIDATES  = 25;
@@ -48,6 +49,19 @@ export interface EmergencyServicesResponse {
   services: EmergencyService[];
 }
 
+const toPoliceService = (p: PoliceStationRow): EmergencyService => ({
+  id: p.id, kind: 'police', name: p.name, address: p.address, ward_name: p.ward_name,
+  lat: p.lat, lng: p.lng, phone: p.phone_primary, is_24hr: p.is_24hr, distance_m: p.distance_m,
+  women_helpdesk: p.women_helpdesk,
+});
+
+const toHospitalService = (h: HospitalRow): EmergencyService => ({
+  id: h.id, kind: 'hospital', name: h.name, address: h.address, ward_name: h.ward_name,
+  lat: h.lat, lng: h.lng, phone: h.phone_emergency ?? h.phone_general, is_24hr: h.is_24hr,
+  distance_m: h.distance_m, hospital_type: h.hospital_type,
+  has_emergency_ward: h.has_emergency_ward, has_women_ward: h.has_women_ward,
+});
+
 async function emergencyServices(
   lat: number, lng: number, radiusM: number, type: 'all' | 'police' | 'hospital', limit: number,
 ): Promise<EmergencyServicesResponse> {
@@ -58,23 +72,72 @@ async function emergencyServices(
     type === 'police'   ? [] : emergencyRepository.findHospitals(lat, lng, radiusM, limit),
   ]);
 
-  const services: EmergencyService[] = [
-    ...police.map((p): EmergencyService => ({
-      id: p.id, kind: 'police', name: p.name, address: p.address, ward_name: p.ward_name,
-      lat: p.lat, lng: p.lng, phone: p.phone_primary, is_24hr: p.is_24hr, distance_m: p.distance_m,
-      women_helpdesk: p.women_helpdesk,
-    })),
-    ...hospitals.map((h): EmergencyService => ({
-      id: h.id, kind: 'hospital', name: h.name, address: h.address, ward_name: h.ward_name,
-      lat: h.lat, lng: h.lng, phone: h.phone_emergency ?? h.phone_general, is_24hr: h.is_24hr,
-      distance_m: h.distance_m, hospital_type: h.hospital_type,
-      has_emergency_ward: h.has_emergency_ward, has_women_ward: h.has_women_ward,
-    })),
-  ]
+  const services = [...police.map(toPoliceService), ...hospitals.map(toHospitalService)]
     .sort((a, b) => a.distance_m - b.distance_m)
     .slice(0, type === 'all' ? limit * 2 : limit);
 
   return { origin: { lat, lng }, radius_m: radiusM, type, count: services.length, services };
+}
+
+export interface EmergencyViewportResponse {
+  /** Centre of the viewport; distance_m is measured from here. */
+  origin:   { lat: number; lng: number };
+  /** The viewport cut to the Pune box. */
+  bounds:   Bounds;
+  type:     'all' | 'police' | 'hospital';
+  count:    number;
+  /** All matches per requested kind, even when `limit` cut the list. */
+  totals:   { police?: number; hospital?: number };
+  services: EmergencyService[];
+}
+
+/**
+ * Every station inside a map viewport, nearest to its centre first. The box is
+ * rounded outwards to 4 decimals (about 11 m) so near-identical views share a
+ * cache entry without losing a station at the edge.
+ */
+async function emergencyServicesInViewport(
+  raw: Bounds, type: 'all' | 'police' | 'hospital', limit: number,
+): Promise<CachedResult<EmergencyViewportResponse>> {
+  const up   = (v: number) => Math.ceil(roundTo(v * 1e4, 2)) / 1e4;
+  const down = (v: number) => Math.floor(roundTo(v * 1e4, 2)) / 1e4;
+  const view = { north: up(raw.north), south: down(raw.south), east: up(raw.east), west: down(raw.west) };
+  const bounds = clampBoundsToPune(view);
+  const origin = {
+    lat: roundTo((view.north + view.south) / 2, 6),
+    lng: roundTo((view.east + view.west) / 2, 6),
+  };
+
+  const key = `emergency:${CACHE_VERSION}:${type}:${limit}:` +
+    [view.north, view.south, view.east, view.west].map((v) => v.toFixed(4)).join(',');
+  const cached = await redis.get<EmergencyViewportResponse>(key);
+  if (cached && typeof cached === 'object') {
+    mapsLogger.info({ key, cache: 'HIT' }, 'emergency services cache hit');
+    return { data: cached, cache: 'HIT' };
+  }
+
+  const [police, hospitals] = await Promise.all([
+    type === 'hospital' ? null : emergencyRepository.policeInBounds(origin, bounds, limit),
+    type === 'police'   ? null : emergencyRepository.hospitalsInBounds(origin, bounds, limit),
+  ]);
+
+  const services = [
+    ...(police?.rows ?? []).map(toPoliceService),
+    ...(hospitals?.rows ?? []).map(toHospitalService),
+  ]
+    .sort((a, b) => a.distance_m - b.distance_m)
+    .slice(0, limit);
+
+  const data: EmergencyViewportResponse = {
+    origin, bounds, type,
+    count:  services.length,
+    totals: { ...(police && { police: police.total }), ...(hospitals && { hospital: hospitals.total }) },
+    services,
+  };
+
+  await redis.set(key, data, EMERGENCY_CACHE_TTL_S);
+  mapsLogger.info({ key, cache: 'MISS', count: data.count }, 'emergency services computed');
+  return { data, cache: 'MISS' };
 }
 
 // ── Heatmap ───────────────────────────────────────────────────────────────────
@@ -207,6 +270,7 @@ async function alternatives(
 
 export const mapsService = {
   emergencyServices,
+  emergencyServicesInViewport,
   heatmap,
   alternatives,
 } as const;

@@ -56,13 +56,47 @@ export type ViewportQuery = z.infer<typeof ViewportQuerySchema>;
 
 export const EMERGENCY_TYPES = ['all', 'police', 'hospital'] as const;
 
-export const EmergencyQuerySchema = z.object({
-  lat:      num(lat),
-  lng:      num(lng),
-  radius_m: num(z.number().int().min(100).max(10_000)).default(3000),
-  type:     z.preprocess((v) => (v === '' ? undefined : v), z.enum(EMERGENCY_TYPES).default('all')),
-  limit:    num(z.number().int().min(1).max(25)).default(10),
-});
+/**
+ * Two forms, never mixed:
+ *   radius:   lat, lng [, radius_m = 3000, limit = 10 (max 25)]
+ *   viewport: north, south, east, west [, limit = 50 (max 100)]
+ */
+export const EmergencyQuerySchema = z
+  .object({
+    lat:      optionalNum(lat),
+    lng:      optionalNum(lng),
+    radius_m: optionalNum(z.number().int().min(100).max(10_000)),
+    north:    optionalNum(lat),
+    south:    optionalNum(lat),
+    east:     optionalNum(lng),
+    west:     optionalNum(lng),
+    type:     z.preprocess((v) => (v === '' ? undefined : v), z.enum(EMERGENCY_TYPES).default('all')),
+    limit:    optionalNum(z.number().int().min(1).max(100)),
+  })
+  .transform((q, ctx) => {
+    const { lat: pLat, lng: pLng, north, south, east, west, type } = q;
+    const issue = (path: string, message: string) => {
+      ctx.addIssue({ code: 'custom', path: [path], message });
+      return z.NEVER;
+    };
+
+    if ([north, south, east, west].some((v) => v !== undefined)) {
+      if (pLat !== undefined || pLng !== undefined || q.radius_m !== undefined) {
+        return issue('north', 'Give either lat/lng/radius_m or north/south/east/west, not both');
+      }
+      if (north === undefined || south === undefined || east === undefined || west === undefined) {
+        return issue('north', 'north, south, east and west must be given together');
+      }
+      const bounds = { north, south, east, west };
+      checkBoxOrder(bounds, ctx);
+      return { mode: 'viewport' as const, bounds, type, limit: q.limit ?? 50 };
+    }
+
+    if (pLat === undefined) return issue('lat', 'lat and lng (or north, south, east, west) are required');
+    if (pLng === undefined) return issue('lng', 'lat and lng must be given together');
+    if (q.limit !== undefined && q.limit > 25) return issue('limit', 'limit must be at most 25 with lat/lng');
+    return { mode: 'radius' as const, lat: pLat, lng: pLng, radius_m: q.radius_m ?? 3000, type, limit: q.limit ?? 10 };
+  });
 export type EmergencyQuery = z.infer<typeof EmergencyQuerySchema>;
 
 export const HEATMAP_TYPES = ['all', 'harassment', 'assault', 'theft', 'stalking'] as const;

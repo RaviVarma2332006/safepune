@@ -7,6 +7,7 @@
  */
 
 import { db } from '@/lib/db';
+import type { Bounds } from '@/lib/geo';
 
 export interface PoliceStationRow {
   id:              string;
@@ -67,6 +68,38 @@ function nearestQuery(table: 'police_stations' | 'hospitals', columns: string): 
 const POLICE_SQL   = nearestQuery('police_stations', POLICE_COLUMNS);
 const HOSPITAL_SQL = nearestQuery('hospitals', HOSPITAL_COLUMNS);
 
+/** Everything inside a box, nearest to ($1 lat, $2 lng) first; `total` ignores the limit. */
+function inBoundsQuery(table: 'police_stations' | 'hospitals', columns: string): string {
+  return `WITH pt AS (SELECT ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography AS g)
+          SELECT ${columns},
+                 ROUND(ST_Distance(t.geom::geography, pt.g))::float8 AS distance_m,
+                 COUNT(*) OVER ()::int AS total
+            FROM ${table} t, pt
+           WHERE t.geom && ST_MakeEnvelope($3, $4, $5, $6, 4326)
+           ORDER BY distance_m, id
+           LIMIT $7`;
+}
+
+const POLICE_BOUNDS_SQL   = inBoundsQuery('police_stations', POLICE_COLUMNS);
+const HOSPITAL_BOUNDS_SQL = inBoundsQuery('hospitals', HOSPITAL_COLUMNS);
+
+export interface InBounds<T> { rows: T[]; total: number }
+
+async function queryInBounds<T extends object>(
+  sql: string, centre: { lat: number; lng: number }, b: Bounds, limit: number,
+): Promise<InBounds<T>> {
+  const { rows } = await db.query<T & { total: number }>(
+    sql, [centre.lat, centre.lng, b.west, b.south, b.east, b.north, limit],
+  );
+  return { rows, total: rows[0]?.total ?? 0 };
+}
+
+const policeInBounds = (centre: { lat: number; lng: number }, b: Bounds, limit: number) =>
+  queryInBounds<PoliceStationRow>(POLICE_BOUNDS_SQL, centre, b, limit);
+
+const hospitalsInBounds = (centre: { lat: number; lng: number }, b: Bounds, limit: number) =>
+  queryInBounds<HospitalRow>(HOSPITAL_BOUNDS_SQL, centre, b, limit);
+
 function stripGeom<T>(rows: (T & { geom?: unknown })[]): T[] {
   return rows.map(({ geom: _geom, ...rest }) => rest as T);
 }
@@ -124,6 +157,8 @@ export const emergencyRepository = {
   countNearPath,
   findPoliceStations,
   findHospitals,
+  policeInBounds,
+  hospitalsInBounds,
   nearestPoliceStation,
   nearestHospital,
 } as const;

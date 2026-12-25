@@ -12,7 +12,7 @@
  *       hospital → dark navy circle with red cross + optional EMERGENCY badge
  *   - A popup that opens on click, containing:
  *       • Service name and type badge
- *       • Distance from the user's current position
+ *       • Distance from the map centre
  *       • Phone number with a tap-to-call button
  *       • Relevant capability badges (women's helpdesk, 24hr, emergency ward)
  *       • "Get directions" deep link to Google Maps
@@ -30,7 +30,7 @@
  *
  *   <MapCanvas>
  *     {policeStations.map(ps => (
- *       <EmergencyPin key={ps.id} service={ps} userPosition={userPos} />
+ *       <EmergencyPin key={ps.id} service={ps} />
  *     ))}
  *   </MapCanvas>
  */
@@ -40,7 +40,7 @@
 import { useEffect, useRef } from 'react';
 import type { Map as MapLibreMap, Popup } from 'maplibre-gl';
 import { useMapContext } from './MapCanvas';
-import { addIconMarker, type IconMarker } from './map-overlays';
+import { addIconMarker, svgUrl, type IconMarker } from './map-overlays';
 import type { EmergencyMarker } from '@/stores/map-store';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -50,8 +50,8 @@ import type { EmergencyMarker } from '@/stores/map-store';
 interface EmergencyPinProps {
   /** Emergency service data from the API / EmergencyMarker store shape. */
   service:       EmergencyMarker;
-  /** User's current position — used to compute an accurate distance string. */
-  userPosition?: { lat: number; lng: number } | null;
+  /** Draw a small plain dot (for crowded views); full size while selected. */
+  compact?:      boolean;
   /** Whether this pin is currently selected (popup open). */
   isSelected?:   boolean;
   /** Called when the pin is clicked. Parent manages selection state. */
@@ -82,6 +82,7 @@ const COLORS = {
 // Marker dimensions
 const MARKER_SIZE_NORMAL   = 38;
 const MARKER_SIZE_SELECTED = 48;
+const MARKER_SIZE_COMPACT  = 28;   // a 16 px dot plus a transparent tap margin
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 3 — SVG ICON GENERATORS
@@ -128,6 +129,17 @@ function buildPoliceIcon(size: number, hasBadge: boolean, selected: boolean): st
 
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
 }
+
+/** One shared image per type: no filter, badge or glyph, so many stay cheap. */
+const compactIcon = (color: string): string => svgUrl(`
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
+  <circle cx="14" cy="14" r="7" fill="${color}" stroke="#F0F0F0" stroke-width="1.5"/>
+</svg>`);
+
+const COMPACT_ICONS = {
+  police:   compactIcon(COLORS.police.stroke),
+  hospital: compactIcon(COLORS.hospital.stroke),
+} as const;
 
 function buildHospitalIcon(size: number, hasBadge: boolean, selected: boolean): string {
   const c  = COLORS.hospital;
@@ -272,29 +284,9 @@ function escapeHtml(str: string): string {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function formatDistance(distanceKm: number): string {
-  if (distanceKm < 1) {
-    return `${Math.round(distanceKm * 1000)} m away`;
-  }
-  return `${distanceKm.toFixed(1)} km away`;
-}
-
-/**
- * Haversine distance in km — used to recalculate distance from the live user
- * position rather than relying on the stale API value.
- */
-function haversineKm(
-  lat1: number, lng1: number,
-  lat2: number, lng2: number,
-): number {
-  const R  = 6371;
-  const dL = ((lat2 - lat1) * Math.PI) / 180;
-  const dN = ((lng2 - lng1) * Math.PI) / 180;
-  const a  =
-    Math.sin(dL / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) *
-    Math.cos((lat2 * Math.PI) / 180) *
-    Math.sin(dN / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return distanceKm < 1
+    ? `${Math.round(distanceKm * 1000)} m from map centre`
+    : `${distanceKm.toFixed(1)} km from map centre`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -317,7 +309,7 @@ function panPopupIntoView(map: MapLibreMap, popup: Popup): void {
 
 export default function EmergencyPin({
   service,
-  userPosition,
+  compact = false,
   isSelected = false,
   onSelect,
   onDeselect,
@@ -329,19 +321,18 @@ export default function EmergencyPin({
   const isPolice = service.type === 'police';
   const hasBadge = isPolice ? !!service.womensHelpdesk : !!service.hasEmergencyWard;
 
-  const distanceStr = formatDistance(
-    userPosition
-      ? haversineKm(userPosition.lat, userPosition.lng, service.lat, service.lng)
-      : service.distanceKm,
-  );
+  const distanceStr = formatDistance(service.distanceKm);
   const html = buildPopupHtml(service, distanceStr);
 
   // Parents pass new closures on every render: read the latest ones.
   const latest = useRef({ onSelect, onDeselect, html });
   latest.current = { onSelect, onDeselect, html };
 
-  const size = isSelected ? MARKER_SIZE_SELECTED : MARKER_SIZE_NORMAL;
-  const url  = (isPolice ? buildPoliceIcon : buildHospitalIcon)(size, hasBadge, isSelected);
+  const small = compact && !isSelected;
+  const size  = isSelected ? MARKER_SIZE_SELECTED : small ? MARKER_SIZE_COMPACT : MARKER_SIZE_NORMAL;
+  const url   = small
+    ? COMPACT_ICONS[service.type]
+    : (isPolice ? buildPoliceIcon : buildHospitalIcon)(size, hasBadge, isSelected);
   const zIndex = isSelected ? 20 : isPolice ? 10 : 9;
   const icon = useRef({ url, size, zIndex });
   icon.current = { url, size, zIndex };

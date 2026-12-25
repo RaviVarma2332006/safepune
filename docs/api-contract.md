@@ -327,7 +327,17 @@ markers[] {kind location|grid, lat, lng, location {id,name,ward_name}|null,
            score, level, label, color, source, includes_sample_data}
 ```
 
-### `GET /maps/emergency-services?lat&lng[&radius_m=3000 (100–10000)&type=all|police|hospital&limit=10 (1–25)]`
+### `GET /maps/emergency-services`
+Two forms; mixing them, or giving only some of a form's fields, is 400 `VALIDATION_ERROR`. The rows come from the seeded sample set (15 police stations, 14 hospitals).
+
+**By viewport** (dashboard chips): `?north&south&east&west[&type=all|police|hospital&limit=50 (1–100)]`
+Every station inside the box, ordered by distance from the box's centre. `limit` caps the whole list; `totals` counts all matches per requested kind. The box is cut to Pune (400 `OUT_OF_BOUNDS` when it doesn't overlap at all) and rounded outwards to 4 decimals. Redis cache 5 min per (type, limit, rounded box); `X-Cache` header.
+```
+origin {lat,lng} (the centre), bounds {north,south,east,west}, type, count, totals {police?, hospital?}
+services[] (as below)
+```
+
+**By radius**: `?lat&lng[&radius_m=3000 (100–10000)&type=all|police|hospital&limit=10 (1–25)]`
 `ST_DWithin` (geography metres) + KNN ordering; sorted by distance. With `type=all`, up to `limit` of each kind.
 ```
 origin {lat,lng}, radius_m, type, count

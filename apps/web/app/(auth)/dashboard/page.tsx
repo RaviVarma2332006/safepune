@@ -6,8 +6,9 @@
  *     No invented score: if the API is down the sheet says so.
  *   - Viewport markers → GET /scores/viewport for the visible bounds
  *     (map-store), debounced 500 ms, superseded requests aborted, ≤ 25 markers.
- *   - Police / Hospital chips → GET /maps/emergency-services around the map
- *     centre (3 km), rendered with <EmergencyPin> (click → name, distance).
+ *   - Police / Hospital chips → GET /maps/emergency-services for the visible
+ *     bounds: all stations in view as <EmergencyPin> (click → name, distance
+ *     from the map centre, phone), and their number on the chip.
  *   - Community reports ticker → GET /reports/recent every 60 s (real reports
  *     only; an empty state when there are none or the API is down).
  */
@@ -51,8 +52,10 @@ import {
 
 const VIEWPORT_DEBOUNCE_MS  = 500;
 const MAX_VIEWPORT_MARKERS  = 25;
-const EMERGENCY_RADIUS_M    = 3000;
-const EMERGENCY_LIMIT       = 10;
+/** On top of MapCanvas's own 300 ms after the map stops: about 400 ms in all. */
+const EMERGENCY_DEBOUNCE_MS = 100;
+/** More stations than this in view are drawn as small dots. */
+const EMERGENCY_FULL_PINS   = 30;
 const PUNE = { north: 18.63, south: 18.43, east: 73.99, west: 73.73 };
 
 /** The tapped / searched point. `nonce` distinguishes repeated taps. */
@@ -64,10 +67,6 @@ interface Selection {
 }
 
 const NEUTRAL = '#6B7280';
-
-function inPune(lat: number, lng: number): boolean {
-  return lat >= PUNE.south && lat <= PUNE.north && lng >= PUNE.west && lng <= PUNE.east;
-}
 
 function formatDistance(m: number): string {
   return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`;
@@ -212,57 +211,81 @@ function ViewportScoreMarkers({ onSelect }: { onSelect: (lat: number, lng: numbe
   return null;
 }
 
-/** Police / hospital pins near the map centre, filtered by the chips. */
-function EmergencyLayer() {
+/**
+ * Stations inside the visible map for the chips that are on. Used by the pins
+ * and by the chip counts; React Query makes one request for both.
+ */
+function useEmergencyServices() {
   const showPolice   = useMapStore((s) => s.showPoliceLayer);
   const showHospital = useMapStore((s) => s.showHospitalLayer);
   const rawBounds    = useMapStore((s) => s.viewportBounds);
-  const userPosition = useMapStore((s) => s.userPosition);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  const centreKey = rawBounds
-    ? `${((rawBounds.north + rawBounds.south) / 2).toFixed(3)},${((rawBounds.east + rawBounds.west) / 2).toFixed(3)}`
+  const key = rawBounds
+    ? [rawBounds.north, rawBounds.south, rawBounds.east, rawBounds.west].map((v) => v.toFixed(4)).join(',')
     : null;
-  const debouncedCentre = useDebouncedValue(centreKey, VIEWPORT_DEBOUNCE_MS);
+  const debouncedKey = useDebouncedValue(key, EMERGENCY_DEBOUNCE_MS);
+  const bounds = useMemo<ViewportBounds | null>(() => {
+    if (!debouncedKey) return null;
+    const [north, south, east, west] = debouncedKey.split(',').map(Number);
+    return { north, south, east, west };
+  }, [debouncedKey]);
+
   const type: EmergencyType | null =
     showPolice && showHospital ? 'all' : showPolice ? 'police' : showHospital ? 'hospital' : null;
-
-  const centre = debouncedCentre ? debouncedCentre.split(',').map(Number) : null;
-  const centreInPune = centre !== null && inPune(centre[0], centre[1]);
+  // The API refuses a view that is entirely outside Pune: nothing to show there.
+  const overlapsPune = bounds !== null &&
+    bounds.north > PUNE.south && bounds.south < PUNE.north &&
+    bounds.east > PUNE.west && bounds.west < PUNE.east;
+  const enabled = type !== null && overlapsPune;
 
   const { data } = useQuery({
-    queryKey: ['emergency-services', type, debouncedCentre],
-    queryFn:  ({ signal }) => fetchEmergencyServices({
-      lat: (centre as number[])[0], lng: (centre as number[])[1],
-      radiusM: EMERGENCY_RADIUS_M, type: type as EmergencyType, limit: EMERGENCY_LIMIT,
-    }, signal),
-    enabled:   type !== null && centreInPune,
+    queryKey: ['emergency-services', type, debouncedKey],
+    // React Query aborts the signal when the key changes (a newer viewport).
+    queryFn:  ({ signal }) => fetchEmergencyServices(bounds as ViewportBounds, type as EmergencyType, signal),
+    enabled,
     placeholderData: keepPreviousData,
-    staleTime: 10 * 60_000,
+    staleTime: 5 * 60_000,
     retry:     false,
   });
 
-  if (type === null || !data) return null;
+  const outside = bounds !== null && !overlapsPune;
+  const current = enabled ? data : undefined;
+  const services = useMemo(
+    // Placeholder data may still hold the kind whose chip was just turned off.
+    () => (current?.services ?? []).filter((s) => (s.kind === 'police' ? showPolice : showHospital)),
+    [current, showPolice, showHospital],
+  );
 
-  // Drop services the chips no longer allow (placeholder data may be from the other type).
-  const services: EmergencyMarker[] = data.services
-    .filter((s) => (s.kind === 'police' ? showPolice : showHospital))
-    .map((s) => ({
-      id: s.id, type: s.kind, name: s.name, lat: s.lat, lng: s.lng, phone: s.phone,
-      distanceKm: s.distanceM / 1000, womensHelpdesk: s.womenHelpdesk, is24hr: s.is24hr,
-      hasEmergencyWard: s.hasEmergencyWard,
-    }));
+  return {
+    services,
+    /** undefined = chip off, still loading, or the request failed. */
+    policeCount:   showPolice   ? (outside ? 0 : current?.totals.police)   : undefined,
+    hospitalCount: showHospital ? (outside ? 0 : current?.totals.hospital) : undefined,
+  };
+}
 
-  // Distance from the user when they are in Pune, else from the map centre (API value).
-  const userInPune = userPosition && inPune(userPosition.lat, userPosition.lng) ? userPosition : null;
+/** Police / hospital pins for everything in view, filtered by the chips. */
+function EmergencyLayer() {
+  const { services } = useEmergencyServices();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  // Out of view or chip off: don't reopen its popup when it comes back.
+  const selectedGone = selectedId !== null && !services.some((s) => s.id === selectedId);
+  useEffect(() => { if (selectedGone) setSelectedId(null); }, [selectedGone]);
+
+  const pins = useMemo<EmergencyMarker[]>(() => services.map((s) => ({
+    id: s.id, type: s.kind, name: s.name, lat: s.lat, lng: s.lng, phone: s.phone,
+    distanceKm: s.distanceM / 1000, womensHelpdesk: s.womenHelpdesk, is24hr: s.is24hr,
+    hasEmergencyWard: s.hasEmergencyWard,
+  })), [services]);
 
   return (
     <>
-      {services.map((s) => (
+      {pins.map((s) => (
         <EmergencyPin
           key={s.id}
           service={s}
-          userPosition={userInPune}
+          compact={pins.length > EMERGENCY_FULL_PINS}
           isSelected={selectedId === s.id}
           onSelect={setSelectedId}
           onDeselect={() => setSelectedId(null)}
@@ -342,15 +365,16 @@ function TopBar({ onSearchTap }: { onSearchTap: () => void }) {
 }
 
 function LayerChip({
-  label, active, color, icon, onToggle,
+  label, active, color, icon, count, onToggle,
 }: {
-  label: string; active: boolean; color: string;
+  label: string; active: boolean; color: string; count?: number;
   icon: ReactNode; onToggle: () => void;
 }) {
   return (
     <button
       onClick={onToggle}
       aria-pressed={active}
+      aria-label={count === undefined ? label : `${label} ${count}`}
       className={`pointer-events-auto flex items-center gap-1.5 h-8 px-3
         rounded-full text-xs font-medium transition-all duration-200
         border backdrop-blur-md shadow-lg
@@ -362,6 +386,7 @@ function LayerChip({
     >
       <span aria-hidden="true">{icon}</span>
       {label}
+      {count !== undefined && <span className="font-mono tabular-nums">{count}</span>}
     </button>
   );
 }
@@ -372,6 +397,7 @@ function LayerChips() {
   const showHospital   = useMapStore((s) => s.showHospitalLayer);
   const togglePolice   = useMapStore((s) => s.togglePoliceLayer);
   const toggleHospital = useMapStore((s) => s.toggleHospitalLayer);
+  const { policeCount, hospitalCount } = useEmergencyServices();
 
   return (
     <div className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-none">
@@ -386,7 +412,7 @@ function LayerChips() {
         }
       />
       <LayerChip
-        label="Police" active={showPolice} color="#4A6FA5"
+        label="Police" active={showPolice} color="#4A6FA5" count={policeCount}
         onToggle={togglePolice}
         icon={
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -397,7 +423,7 @@ function LayerChips() {
         }
       />
       <LayerChip
-        label="Hospitals" active={showHospital} color="#E05C5C"
+        label="Hospitals" active={showHospital} color="#E05C5C" count={hospitalCount}
         onToggle={toggleHospital}
         icon={
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"

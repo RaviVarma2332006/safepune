@@ -1,6 +1,6 @@
 /**
  * SafePune — Maps controller (public reads, D4)
- *   GET /api/v1/maps/emergency-services?lat&lng[&radius_m&type&limit]
+ *   GET /api/v1/maps/emergency-services?lat&lng[&radius_m&type&limit] | north&south&east&west[&type&limit]
  *   GET /api/v1/maps/heatmap[?type&months&north&south&east&west]
  *   GET /api/v1/maps/alternatives?lat&lng | location_id [&radius_km&min_score&limit&hour]
  *   GET /api/v1/maps/search?q[&limit&lat&lng]       (server-side search, replaces Google Places)
@@ -22,6 +22,12 @@ import { placesService } from '@/services/places.service';
 
 export async function getEmergencyServices(req: Request, res: Response): Promise<void> {
   const q = parseOrThrow(EmergencyQuerySchema, req.query);
+  if (q.mode === 'viewport') {
+    const result = await mapsService.emergencyServicesInViewport(q.bounds, q.type, q.limit);
+    res.setHeader('X-Cache', result.cache);
+    res.status(200).json({ success: true, data: result.data });
+    return;
+  }
   const data = await mapsService.emergencyServices(q.lat, q.lng, q.radius_m, q.type, q.limit);
   res.status(200).json({ success: true, data });
 }

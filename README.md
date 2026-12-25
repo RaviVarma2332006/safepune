@@ -133,7 +133,7 @@ Web linting is not configured: there is no ESLint config, so `next lint` would o
 ## Known limitations
 
 - **Public map tiles.** The map background comes from the free OpenFreeMap server, which has no uptime guarantee. If it is down, the map stays plain dark, and scores, pins, routes, the heatmap and SOS keep working.
-- **Sample data.** The crime and heatmap data is synthetic: 558 generated incidents plus a few hand-written seed records. It is not real Pune police data, and the scores are only as good as this data.
+- **Sample data.** The crime and heatmap data is synthetic: 558 generated incidents plus a few hand-written seed records. It is not real Pune police data, and the scores are only as good as this data. The police stations and hospitals are also a seeded sample set (15 police stations, 14 hospitals), not a complete directory of Pune.
 - **Public routing and search servers.** Routing uses the public Valhalla server, and search uses the public Photon and Nominatim instances. They have fair-use limits and are not meant for production traffic. The Google Routes provider exists but needs billing.
 - **SMS and email.** In development, SMS messages (OTP codes and SOS alerts) and OTP emails are printed to the API console and not sent. `EMAIL_PROVIDER=smtp` needs nodemailer installed (`npm i nodemailer -w safepune-api`); it is loaded only when used.
 - **No account merging.** Signing in by email with a new address creates a separate account; a phone account and an email account of the same person are not merged. An email-only account has no phone number and can't add one yet (there is no phone-linking endpoint).
