@@ -434,8 +434,8 @@ function ContactsSection() {
   return (
     <Card id="contacts" title={`Emergency contacts${data ? ` (${contacts.length}/${max})` : ''}`}>
       <p className="text-xs text-gray-500 leading-relaxed mb-3">
-        When you trigger SOS, these people get an SMS with your live location. The primary contact is
-        notified first. You can add up to {max}.
+        When you trigger SOS, these people get an SMS with a map link to where your alert was sent. They
+        don’t get later location updates. In this demo, SMS is simulated. You can add up to {max}.
       </p>
 
       {isLoading && <p className="text-xs text-gray-500 py-2">Loading contacts…</p>}
@@ -496,7 +496,7 @@ export default function ProfilePage() {
         </div>
         <div>
           <h1 className="text-lg font-semibold text-white mb-1">Log in to manage your profile</h1>
-          <p className="text-sm text-gray-500 max-w-xs">Your name, language and the emergency contacts SOS alerts.</p>
+          <p className="text-sm text-gray-500 max-w-xs">Your name, language and the emergency contacts who get your SOS message.</p>
         </div>
         <Link href="/login?returnTo=%2Fprofile"
           className="px-6 py-3 rounded-2xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium

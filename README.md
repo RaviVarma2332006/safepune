@@ -2,7 +2,7 @@
 
 SafePune is a women-safety web app for Pune. It shows a safety score for any point on the map. The score is built from crime records, police stations, hospitals, street lighting and the time of day. The app also has a crime heatmap with filters, place search, and safe-route suggestions that rank walking, two-wheeler or driving routes by how safe they are. Users can file incident reports from the map.
 
-Signed-in users also get an SOS flow. It sends an alert with the user's live location to their trusted contacts and keeps updating that location until the user resolves the alert. The app is a mobile-first PWA: it can be installed, it has an offline page with a one-tap "Call 112" button, and its map pages are public so they can be used without logging in.
+Signed-in users also get an SOS flow. It sends their trusted contacts an SMS with a map link to where the alert was sent and the nearest police station. While the alert is active, the app keeps sending the location to SafePune, where the user and the admin roles can see it; the contacts can't. SafePune does not alert the police, and SMS delivery is simulated in development. The app is a mobile-first PWA: it can be installed, it has an offline page with a one-tap "Call 112" button, and its map pages are public so they can be used without logging in.
 
 ## Architecture
 
@@ -122,11 +122,12 @@ Restart `npm run dev` after changing an env file. `NEXT_PUBLIC_*` values are inl
 
 | Command | What it runs |
 |---|---|
-| `npm run check` | Dead-link check, API `tsc --noEmit`, web `tsc --noEmit`, then the API Jest tests |
+| `npm run check` | Dead-link and overclaim checks, API `tsc --noEmit`, web `tsc --noEmit`, then the API Jest tests |
 | `npm test -w safepune-api` | API Jest tests only. The auth hardening suite needs Docker; `SKIP_DB_TESTS=1` skips it. Works without `apps/api/.env` (test defaults are filled in by `jest.setup-env.js`) |
 | `npm run check:case -w safepune-web` | Self-check of the snake_case/camelCase conversion (needs Node 22.18 or newer) |
 | `npm run check:report -w safepune-web` | Self-check of the report request body (anonymous flag, location) and the `?lat&lng` handling (same Node version) |
 | `npm run check:links` | Finds dead internal links in the web app and this README (offline; add `-- --live` to also request every page from the running web server) |
+| `npm run check:copy` | Fails if a phrase that promises more than the app does (listed in `scripts/check-copy.js`) is back in the web app, this README or the demo script |
 | `npm run preflight` | Pre-demo checks against the running stack |
 | `NEXT_DIST_DIR=.next-build npm run build -w safepune-web` | Production web build into a separate folder, safe while the dev server runs |
 

@@ -949,11 +949,12 @@ function LoginPageContent() {
               <Link href="/terms" className="text-gray-500 hover:text-gray-300 underline underline-offset-2 transition-colors">
                 Terms
               </Link>
-              {' '}and{' '}
+              . Your details are used only to run SafePune. If you raise an SOS, your location is shared
+              with your emergency contacts. See our{' '}
               <Link href="/privacy" className="text-gray-500 hover:text-gray-300 underline underline-offset-2 transition-colors">
-                Privacy Policy
+                Privacy page
               </Link>
-              . SafePune never shares your data.
+              .
             </p>
           </footer>
 

@@ -547,7 +547,7 @@ function SearchPageContent() {
           <div className="px-4 py-8 text-center">
             <p className="text-xs text-gray-600 leading-relaxed">
               Search for any neighbourhood, landmark, road,
-              or ward in Pune to check its real-time safety score
+              or ward in Pune to check its safety score
             </p>
             <div className="flex flex-wrap gap-2 justify-center mt-4">
               {['Kothrud', 'FC Road', 'Koregaon Park', 'Aundh', 'Hadapsar', 'Baner'].map((area) => (

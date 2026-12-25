@@ -587,7 +587,7 @@ export const useSosStore = create<SosStore>()(
             },
             (err) => {
               if (err.code === err.PERMISSION_DENIED) {
-                set({ isPollingLocation: false, errorKind: 'geo_denied', errorMessage: 'Location permission was turned off — your contacts only see your last known position.' });
+                set({ isPollingLocation: false, errorKind: 'geo_denied', errorMessage: 'Location permission was turned off, so location updates have stopped. Your contacts only get the place where your alert was sent, not live updates.' });
                 if (_watchId !== null) navigator.geolocation.clearWatch(_watchId);
                 _watchId = null;
               }

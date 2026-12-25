@@ -306,7 +306,7 @@ const FEATURES: Array<{ icon: keyof typeof Icon; color: string; colorDim: string
     color: TOKEN.red,
     colorDim: "rgba(232,64,74,0.12)",
     title: "SOS Alert",
-    desc: "Alert up to 5 trusted contacts with your location and the nearest police station. Your position keeps updating until you're safe.",
+    desc: "Text up to 5 trusted contacts a map link to where you are and the nearest police station. SMS is simulated in this demo.",
     stat: "Up to 5 contacts",
     href: "/sos",
   },
@@ -1041,13 +1041,14 @@ export default function HomePage() {
                     Emergency? Hold for SOS.
                   </h2>
                   <p className="mb-6 leading-relaxed" style={{ color: TOKEN.textSecondary }}>
-                    Hold the SOS button to alert up to 5 trusted contacts with your
-                    location. You also see the nearest police station and a one-tap
-                    button to call 112.
+                    Hold the SOS button to text up to 5 trusted contacts a map link to
+                    where you are. You also see the nearest police station and a button
+                    to call 112. SafePune does not alert the police, and SMS is simulated
+                    in this demo.
                   </p>
                   <div className="flex flex-wrap gap-3 justify-center md:justify-start">
                     <a
-                      href="/sos"
+                      href="/profile#contacts"
                       className="flex items-center gap-2 px-6 py-3 rounded-xl font-bold text-white"
                       style={{ background: TOKEN.red, boxShadow: "0 4px 24px rgba(232,64,74,0.3)", transition: "all 0.2s ease" }}
                       onMouseEnter={e => { e.currentTarget.style.transform="translateY(-2px)"; e.currentTarget.style.boxShadow="0 8px 32px rgba(232,64,74,0.4)"; }}

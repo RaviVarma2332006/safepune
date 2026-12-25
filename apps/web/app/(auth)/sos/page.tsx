@@ -192,7 +192,7 @@ function StatusBar({ status, socketStatus, durationSecs }: StatusBarProps) {
   const configs: Partial<Record<SosTriggerStatus, { label: string; color: string; bg: string }>> = {
     triggering: { label: 'SENDING ALERT…',   color: RED,   bg: `${RED}15` },
     active:     { label: 'EMERGENCY ACTIVE', color: RED,   bg: `${RED}12` },
-    resolving:  { label: 'HELP ON THE WAY',  color: AMBER, bg: `${AMBER}12` },
+    resolving:  { label: 'ALERT ACTIVE',     color: AMBER, bg: `${AMBER}12` },
     resolved:   { label: 'ALERT RESOLVED',   color: TEAL,  bg: `${TEAL}12` },
     cancelled:  { label: 'ALERT CANCELLED',  color: '#6B7280', bg: 'rgba(107,114,128,0.1)' },
     error:      { label: 'ALERT ERROR',      color: AMBER, bg: `${AMBER}12` },
@@ -266,7 +266,7 @@ function NoContactsNotice() {
     href = '/login?returnTo=%2Fsos';
     action = 'Log in';
   } else if (data && data.total === 0) {
-    text = 'You have no emergency contacts. SOS will alert the police, but nobody you know will get an SMS.';
+    text = 'You have no emergency contacts, so nobody will get an SMS. SafePune does not alert the police: call 112 if you need help.';
   }
   if (!text) return null;
   return (
@@ -295,7 +295,7 @@ function ContactsPanel() {
       <div className="px-4 py-3 border-b border-white/[0.04]" data-testid="sos-contacts">
         {configured === 0 ? (
           <>
-            <p className="text-xs text-gray-500">No emergency contacts configured — nobody you know gets an SMS.</p>
+            <p className="text-xs text-gray-500">You have no emergency contacts, so nobody gets an SMS.</p>
             <a href="/profile#contacts" className="text-xs text-violet-400 hover:text-violet-300 mt-0.5 inline-block">Add contacts →</a>
           </>
         ) : (
@@ -308,7 +308,7 @@ function ContactsPanel() {
   return (
     <div className="px-4 py-3 border-b border-white/[0.04]" data-testid="sos-contacts">
       <h2 className="text-[10px] font-medium text-gray-500 uppercase tracking-widest mb-2">
-        Contacts notified by SMS
+        SMS to your contacts (simulated in this demo)
       </h2>
       <div className="flex flex-col gap-1.5">
         {contacts.map((c) => (
@@ -346,6 +346,10 @@ function PoliceCard() {
         <p className="text-[10px] font-medium text-gray-500 uppercase tracking-widest">Nearest police station</p>
         <p className="text-sm text-white truncate">{station.name}</p>
         <p className="text-xs text-gray-500">{distance} away</p>
+        <p className="text-xs text-gray-400 mt-1 leading-snug">
+          Its name and distance are in the message to your contacts. SafePune does not alert the police:
+          call 112 for emergency services.
+        </p>
       </div>
       {station.phonePrimary && (
         <a href={`tel:${station.phonePrimary}`} className="text-xs font-semibold text-violet-300 border border-violet-500/30 rounded-lg px-3 py-2">
@@ -434,7 +438,7 @@ function Countdown({ seconds, onCancel, onSendNow }: { seconds: number; onCancel
       </div>
       <div className="text-center">
         <p className="text-base font-semibold text-white">Sending SOS in {seconds}s</p>
-        <p className="text-sm text-gray-500 mt-1">Your contacts will get your location by SMS</p>
+        <p className="text-sm text-gray-500 mt-1">Your contacts will get an SMS with a map link to where you are now</p>
       </div>
       <div className="flex gap-3 w-full max-w-xs">
         <button onClick={onCancel} className="flex-1 h-11 rounded-xl text-sm font-medium bg-white/[0.06] border border-white/10 text-gray-200">Cancel</button>
@@ -452,7 +456,7 @@ function LiveStatus() {
   const ago = lastPingAt ? Math.max(0, Math.round((Date.now() - new Date(lastPingAt).getTime()) / 1000)) : null;
   return (
     <p className="text-[10px] font-mono text-gray-500" data-testid="sos-live-status">
-      {pingsSent} location update{pingsSent !== 1 ? 's' : ''} sent{ago !== null ? ` · last ${ago}s ago` : ' · waiting for GPS'}
+      {pingsSent} location update{pingsSent !== 1 ? 's' : ''} saved{ago !== null ? ` · last ${ago}s ago` : ' · waiting for GPS'}
     </p>
   );
 }
@@ -648,8 +652,11 @@ function SummaryScreen({ status, durationSecs, contactCount, onDismiss }: Summar
       </h1>
       <p className="text-sm text-gray-500 text-center leading-relaxed mb-8 max-w-xs">
         {isResolved
-          ? 'Your emergency alert has been resolved. Your contacts have been notified that you are safe.'
-          : 'Your SOS alert has been cancelled. Your contacts have been notified.'}
+          ? 'You ended the alert, and location updates have stopped.'
+          : 'You cancelled the alert, and location updates have stopped.'}
+        {contactCount > 0 && (isResolved
+          ? ' Your contacts are being sent an SMS that you are safe (simulated in this demo).'
+          : ' Your contacts are being sent an SMS that it was a false alarm (simulated in this demo).')}
       </p>
 
       {/* Stats */}
@@ -665,7 +672,7 @@ function SummaryScreen({ status, durationSecs, contactCount, onDismiss }: Summar
           <p className="text-2xl font-bold font-mono" style={{ color: TEAL }}>
             {contactCount}
           </p>
-          <p className="text-xs text-gray-600 mt-0.5">Notified</p>
+          <p className="text-xs text-gray-600 mt-0.5">Contacts texted</p>
         </div>
       </div>
 
@@ -980,13 +987,13 @@ export default function SosPage() {
                   <h2 className="text-sm font-semibold text-white mb-2">What happens when you trigger SOS?</h2>
                   <ul className="space-y-1.5" role="list">
                     {[
-                      'Your GPS location is sent to all your emergency contacts',
-                      'The nearest Pune Police station receives an alert',
-                      'Your live location is tracked until you mark yourself safe',
-                      'Contacts can view your real-time location in the app',
+                      'Your contacts get an SMS with a map link to where your alert was sent. In this demo, SMS is simulated.',
+                      'The nearest police station is shown here, and its name and distance are included in the message to your contacts.',
+                      'SafePune does not alert the police: call 112 for emergency services.',
+                      'Your phone keeps sending your location to SafePune until you end the alert. Your contacts don’t see these updates.',
                     ].map((item) => (
-                      <li key={item} className="flex items-start gap-2 text-xs text-gray-500">
-                        <span className="mt-0.5 w-1.5 h-1.5 rounded-full bg-violet-500 flex-shrink-0" aria-hidden="true"/>
+                      <li key={item} className="flex items-start gap-2 text-xs leading-relaxed text-gray-400">
+                        <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-violet-500 flex-shrink-0" aria-hidden="true"/>
                         {item}
                       </li>
                     ))}
@@ -1060,7 +1067,7 @@ export default function SosPage() {
                     <div className="w-2 h-2 rounded-full animate-pulse flex-shrink-0"
                       style={{ background: AMBER }} aria-hidden="true"/>
                     <p className="text-xs font-medium" style={{ color: AMBER }}>
-                      Responder acknowledged — help is on the way
+                      Your alert is still active. If you need help now, call 112.
                     </p>
                   </div>
                 )}

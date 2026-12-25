@@ -1,7 +1,7 @@
 {
   "name": "SafePune",
   "short_name": "SafePune",
-  "description": "Real-time safety scores, crime heatmaps, safe routes and one-tap SOS for women in Pune, Maharashtra.",
+  "description": "Safety scores, a crime heatmap, safer routes and an SOS button for women in Pune, Maharashtra. Demo with sample data.",
   "id": "/",
   "start_url": "/dashboard",
   "scope": "/",

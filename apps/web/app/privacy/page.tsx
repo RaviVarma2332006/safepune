@@ -24,17 +24,20 @@ export default function PrivacyPage() {
           'The crime data is synthetic, and the police stations and hospitals are a sample set.',
         ]} />
       </Section>
-      <Section title="Who can see it">
+      <Section title="What leaves the app">
         <BulletList items={[
-          'Reports: the description, type, time and approximate place appear in the public feed. Your name and phone number don’t. Moderators can see the account ID behind a report.',
-          <>SOS: your contacts get an SMS, which this demo only simulates. See <a href="/learn-more" className="text-[#A68DFE] underline underline-offset-2">How SOS works</a>.</>,
+          <><strong className="text-[#E8EDF8]">SOS.</strong> If you raise an SOS, your contacts are sent an SMS with your name and a map link to where the alert was sent. In this demo, SMS is simulated. Later location updates stay in SafePune, where you and its admins and moderators can see them. See <a href="/learn-more" className="text-[#A68DFE] underline underline-offset-2">How SOS works</a>.</>,
+          <><strong className="text-[#E8EDF8]">Place searches and routes.</strong> These use public OpenStreetMap-based services: Photon and Nominatim for places, Valhalla for routes. Our server sends them your search text or the coordinates you choose, but not your account.</>,
+          <><strong className="text-[#E8EDF8]">The map.</strong> Your browser loads map tiles from OpenFreeMap and a font from Google. They see your IP address, and OpenFreeMap sees which area you look at, but not your account.</>,
         ]} />
       </Section>
-      <Section title="Outside services">
+      <Section title="What others see in the app">
         <BulletList items={[
-          'Your browser loads the map from OpenFreeMap and a font from Google.',
-          'To find places and plan routes, our server sends your search text and the points you choose to OpenStreetMap-based services (Photon, Nominatim and Valhalla), without your name or account.',
+          'The description, type, time and approximate place of a report appear in the public feed. Your name and phone number don’t. Moderators can see the account ID behind a report.',
         ]} />
+      </Section>
+      <Section title="What we don’t do">
+        <BulletList items={['SafePune shows no ads and doesn’t sell your data.']} />
       </Section>
       <Section title="Please use test details">
         <p className="leading-relaxed text-[#B4C0DC]">

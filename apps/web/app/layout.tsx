@@ -32,7 +32,7 @@ export const metadata: Metadata = {
     template: '%s · SafePune',
   },
   description:
-    'Real-time safety scores, crime heatmaps, and one-tap SOS for women in Pune, Maharashtra.',
+    'Safety scores, a crime heatmap, safer routes and an SOS button for women in Pune, Maharashtra. Demo with sample data.',
   manifest: '/manifest.json',
   applicationName: 'SafePune',
   icons: {
