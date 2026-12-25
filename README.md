@@ -60,10 +60,12 @@ npm run dev                 # turbo: API and web together
 | Web app | http://localhost:3000 (start page `/dashboard`) |
 | API | http://localhost:5000/api/v1 |
 | API health | http://localhost:5000/health |
-| Postgres | localhost:5432 (postgres / postgres, database `safepune`) |
-| Redis | localhost:6379 |
+| Postgres | 127.0.0.1:5432 (postgres / postgres, database `safepune`) |
+| Redis | 127.0.0.1:6379 |
 
-Before a demo, run `npm run preflight`. It checks the Docker containers, Redis, API health, the web app, seed data counts, scores, heatmap, search, routes, and that no SOS alert is still open. It prints PASS or FAIL per line with a fix hint and exits 1 on any failure.
+Use `127.0.0.1` in `DATABASE_URL` and `REDIS_URL`: on some Windows/Docker setups `localhost` resolves to IPv6 first and can hang.
+
+Before a demo, run `npm run preflight`. It checks the Docker containers, database and Redis latency (500 ms limit), API health, that an uncached score answers in under 2 s, the web app, seed data counts, scores, heatmap, search, routes, and that no SOS alert is still open. It prints PASS or FAIL per line with a fix hint and exits 1 on any failure.
 
 Before and after a demo, run `npm run demo:reset`. It clears the OTP limits of the demo phones, cancels open SOS alerts of the demo users, deletes reports filed by demo users in the last 24 hours whose description starts with `[TEST]`, and restores Ananya's seeded contacts and language. It refuses to run with `NODE_ENV=production` or against a non-local database. The full 5-minute walkthrough, with a troubleshooting table, is in [docs/demo-script.md](docs/demo-script.md).
 
@@ -103,7 +105,7 @@ Every variable is listed with a comment in [apps/api/.env.example](apps/api/.env
 
 | Variable | Where | Purpose |
 |---|---|---|
-| `DATABASE_URL`, `REDIS_URL` | api | Postgres and Redis connections (defaults match `docker-compose.yml`) |
+| `DATABASE_URL`, `REDIS_URL` | api | Postgres and Redis connections (for example `postgresql://postgres:postgres@127.0.0.1:5432/safepune` and `redis://127.0.0.1:6379`; matches `docker-compose.yml`) |
 | `JWT_SECRET` | api | Token signing secret, at least 32 characters |
 | `CORS_ORIGINS` | api | Allowed web origins (`http://localhost:3000`) |
 | `SMS_PROVIDER` | api | `console` in development, `sns` in production |

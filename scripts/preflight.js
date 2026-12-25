@@ -8,7 +8,7 @@
  *
  * Prints PASS/FAIL per check against the RUNNING stack (Docker + `npm run dev`)
  * and exits 1 if anything fails, with a one-line fix hint per failure.
- * Read-only without --warm: it changes nothing (POST /routes/suggest is a read).
+ * Read-only without --warm: it changes no data (it may add a score or route to the cache).
  * With --warm it only fills caches.
  *
  * Config: apps/api/.env (DATABASE_URL, REDIS_URL, PORT); environment
@@ -59,14 +59,14 @@ async function check(name, hint, fn) {
     // A network error means the server isn't there: the feature hint would mislead.
     const unreachable = err instanceof TypeError && /fetch failed/.test(err.message);
     const target = err && err.unreachableHint;
-    report(false, name, (err && err.message) || String(err), unreachable && target ? target : hint);
+    report(false, name, (err && err.message) || String(err), (err && err.hint) || (unreachable && target ? target : hint));
   }
 }
 
-async function getJson(url, init) {
+async function getJson(url, init, timeoutMs = 15000) {
   let res;
   try {
-    res = await fetch(url, { ...init, signal: AbortSignal.timeout(15000) });
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     err.unreachableHint = `nothing answers at ${new URL(url).origin}: start the stack with \`npm run dev\``;
     throw err;
@@ -77,11 +77,49 @@ async function getJson(url, init) {
   return body;
 }
 
+const LATENCY_LIMIT_MS = 500;
+const HANG_MS          = 2500;   // a hanging connection must FAIL within 3 s
+const SCORES_LIMIT_MS  = 2000;
+
+function slowError(url, message) {
+  const err = new Error(message);
+  const { hostname } = new URL(url);
+  err.hint = hostname === 'localhost'
+    ? 'localhost may be hanging on IPv6: use 127.0.0.1 in DATABASE_URL and REDIS_URL (apps/api/.env), then restart `npm run dev`'
+    : `${hostname} is slow to answer: close heavy programs, or restart Docker Desktop`;
+  return err;
+}
+
+/** Time fn() against LATENCY_LIMIT_MS; give up after HANG_MS even if it never settles. */
+async function checkLatency(url, fn) {
+  const t0 = performance.now();
+  let timer;
+  const hang = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(slowError(url, `no answer after ${HANG_MS} ms`)), HANG_MS);
+  });
+  try { await Promise.race([fn(), hang]); } finally { clearTimeout(timer); }
+  const ms = Math.round(performance.now() - t0);
+  if (ms > LATENCY_LIMIT_MS) throw slowError(url, `took ${ms} ms (limit ${LATENCY_LIMIT_MS} ms)`);
+  return `${ms} ms`;
+}
+
+/** Connect + SELECT 1, as a fresh API pool connection would. */
+async function dbPing(url) {
+  const c = new Client({ connectionString: url });
+  c.on('error', () => {});   // the socket is destroyed below when the server never answers
+  const kill = setTimeout(() => c.connection.stream.destroy(), HANG_MS + 100);
+  try {
+    await c.connect();
+    await c.query('SELECT 1');
+    await c.end();
+  } finally { clearTimeout(kill); }
+}
+
 function redisPing(url) {
   return new Promise((resolve, reject) => {
     const u = new URL(url || 'redis://localhost:6379');
     const sock = net.createConnection({ host: u.hostname, port: Number(u.port || 6379) });
-    const timer = setTimeout(() => { sock.destroy(); reject(new Error('timeout')); }, 3000);
+    const timer = setTimeout(() => { sock.destroy(); reject(new Error('timeout')); }, HANG_MS + 100);
     let buf = '';
     sock.on('connect', () => {
       if (u.password) sock.write(`AUTH ${decodeURIComponent(u.password)}\r\n`);
@@ -107,7 +145,10 @@ async function main() {
       return out;
     });
   }
-  await check('Redis PING', 'check REDIS_URL in apps/api/.env and that safepune-redis is up', () => redisPing(env.REDIS_URL));
+  // Same URLs as the API: apps/api/.env, with real environment variables winning.
+  const redisUrl = env.REDIS_URL || 'redis://127.0.0.1:6379';
+  await check(`Redis PING under ${LATENCY_LIMIT_MS} ms`, 'check REDIS_URL in apps/api/.env and that safepune-redis is up', () => checkLatency(redisUrl, () => redisPing(redisUrl)));
+  await check(`Database SELECT 1 under ${LATENCY_LIMIT_MS} ms`, 'check DATABASE_URL in apps/api/.env and `docker compose up -d`', () => checkLatency(env.DATABASE_URL, () => dbPing(env.DATABASE_URL)));
   await check('API /health ok', 'start the stack with `npm run dev` (API on :5000)', async () => {
     const h = await getJson(`${API}/health`);
     if (h.status !== 'ok') throw new Error(`status ${h.status}: ${JSON.stringify(h.checks)}`);
@@ -120,7 +161,7 @@ async function main() {
   });
 
   // ── Database contents ─────────────────────────────────────────────────────
-  const db = new Client({ connectionString: env.DATABASE_URL });
+  const db = new Client({ connectionString: env.DATABASE_URL, connectionTimeoutMillis: HANG_MS, query_timeout: 15000 });
   let dbOk = true;
   try { await db.connect(); } catch (err) {
     dbOk = false;
@@ -169,6 +210,16 @@ async function main() {
     const b = await getJson(`${API}/api/v1/scores?lat=18.5167&lng=73.8562`);
     if (typeof b.data?.score !== 'number') throw new Error('no numeric score');
     return `score ${b.data.score} (${b.data.label ?? b.data.category ?? ''}) near ${b.data.location?.name ?? '?'}`;
+  });
+  await check(`GET /scores (uncached point) under ${SCORES_LIMIT_MS / 1000} s`, 'if the database check above also fails, fix that first; otherwise look at the API terminal and apps/api/logs/error.log', async () => {
+    // Scores are cached per ~100 m: a random central point shows the real speed, not the cache's.
+    const lat = (18.50 + Math.random() * 0.04).toFixed(3);
+    const lng = (73.83 + Math.random() * 0.05).toFixed(3);
+    const t0 = performance.now();
+    await getJson(`${API}/api/v1/scores?lat=${lat}&lng=${lng}`, undefined, SCORES_LIMIT_MS + 500);
+    const ms = Math.round(performance.now() - t0);
+    if (ms >= SCORES_LIMIT_MS) throw new Error(`took ${ms} ms`);
+    return `${ms} ms at ${lat},${lng}`;
   });
   await check('GET /maps/heatmap?type=all has points', 'run `npm run db:reset` to load the crime samples', async () => {
     const b = await getJson(`${API}/api/v1/maps/heatmap?type=all`);

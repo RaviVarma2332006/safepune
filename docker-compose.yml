@@ -1,3 +1,4 @@
+# Connect to these ports via 127.0.0.1, not localhost: on some Windows/Docker setups localhost resolves to IPv6 first and can hang.
 services:
   db:
     image: postgis/postgis:15-3.3

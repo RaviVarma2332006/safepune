@@ -72,6 +72,7 @@ import {
   type LineOverlay,
 } from '@/components/map/map-overlays';
 import { useContacts } from '@/hooks/useContacts';
+import { useHideMapControls } from '@/hooks/useHideMapControls';
 import { DETAIL_ZOOM, useMapStore } from '@/stores/map-store';
 
 import {
@@ -799,6 +800,8 @@ export default function SosPage() {
 
   const fitBounds     = useMapStore((s) => s.fitBounds);
   const panTo         = useMapStore((s) => s.panTo);
+
+  useHideMapControls();   // the zoom buttons would cover "Call 112" and "I'm safe now"
 
   // ── Local UI state ────────────────────────────────────────────────────────
   const [showFakeCall, setShowFakeCall] = useState(false);

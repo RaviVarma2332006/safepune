@@ -1,6 +1,6 @@
 /**
  * Hide the map's zoom controls while an opaque full-screen page (profile,
- * report) is open, so they don't draw on top of it. Restored on unmount.
+ * report, SOS) is open, so they don't draw on top of it. Restored on unmount.
  */
 
 import { useEffect } from 'react';
