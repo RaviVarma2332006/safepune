@@ -18,6 +18,9 @@
 
 import { useState, useEffect, useRef, FormEvent } from "react";
 
+import HeaderMenu from "@/components/nav/HeaderMenu";
+import { useAuthStore, type AuthUser } from "@/stores/auth-store";
+
 // ─── Design tokens (mirrors tailwind.config.js extensions) ───────────────────
 const TOKEN = {
   violet:      "#7C5CFC",
@@ -293,18 +296,18 @@ const FEATURES: Array<{ icon: keyof typeof Icon; color: string; colorDim: string
     icon: "Map",
     color: TOKEN.violet,
     colorDim: "rgba(124,92,252,0.12)",
-    title: "Live Safety Scores",
-    desc: "Real-time 0–100 safety rating for any Pune location, updated every 5 minutes from 11 live data sources.",
-    stat: "11 data sources",
+    title: "Safety Scores",
+    desc: "A 0–100 safety rating for any point in Pune, computed from 10 safety factors and adjusted for the time of day.",
+    stat: "10 safety factors",
     href: "/dashboard",
   },
   {
     icon: "Alert",
     color: TOKEN.red,
     colorDim: "rgba(232,64,74,0.12)",
-    title: "One-Tap SOS",
-    desc: "Instant alert to your 5 trusted contacts and Pune Police within 5 seconds. Live GPS tracking until resolved.",
-    stat: "< 5 sec response",
+    title: "SOS Alert",
+    desc: "Alert up to 5 trusted contacts with your location and the nearest police station. Your position keeps updating until you're safe.",
+    stat: "Up to 5 contacts",
     href: "/sos",
   },
   {
@@ -312,39 +315,40 @@ const FEATURES: Array<{ icon: keyof typeof Icon; color: string; colorDim: string
     color: TOKEN.teal,
     colorDim: "rgba(15,196,167,0.12)",
     title: "Safe Route Planner",
-    desc: "Get 3 routes ranked by safety score — not just distance. Factors lighting, crowd density, and live incidents.",
-    stat: "3 ranked options",
+    desc: "Get up to 3 routes ranked by safety score, not just distance. Every stretch is scored on the same 10 factors.",
+    stat: "Up to 3 routes",
     href: "/routes",
   },
   {
-    icon: "Bell",
+    icon: "Search",
     color: TOKEN.amber,
     colorDim: "rgba(245,166,35,0.12)",
-    title: "Real-Time Alerts",
-    desc: "Proactive push notifications when your area's safety score drops or a new incident is reported nearby.",
-    stat: "Proactive alerts",
-    href: "/alerts",
+    title: "Place Search",
+    desc: "Find an area, street or landmark in Pune and see its safety score before you set out.",
+    stat: "OpenStreetMap search",
+    href: "/search",
   },
   {
     icon: "Globe",
     color: TOKEN.violet,
     colorDim: "rgba(124,92,252,0.12)",
     title: "Crime Heatmap",
-    desc: "Live vector tile heatmap of Pune city updated as incidents are verified. Filter by type, time, and severity.",
-    stat: "Live heatmap",
+    desc: "See where incidents cluster across Pune and filter by type. This demo uses synthetic sample data.",
+    stat: "Sample data",
     href: "/heatmap",
   },
   {
     icon: "Lock",
     color: TOKEN.teal,
     colorDim: "rgba(15,196,167,0.12)",
-    title: "Anonymous Reporting",
-    desc: "Submit harassment or incident reports without revealing your identity. reCAPTCHA verified. Zero PII stored.",
-    stat: "Zero PII stored",
+    title: "Community Reporting",
+    desc: "Log in to report harassment or other incidents. Your name is never shown with a report.",
+    stat: "Name kept private",
     href: "/report",
   },
 ];
 
+// Invented examples, shown under a DEMO label.
 const LIVE_INCIDENTS = [
   { type: "Harassment", area: "FC Road",       time: "4 min ago",  dot: TOKEN.amber },
   { type: "Theft",      area: "Budhwar Peth",  time: "11 min ago", dot: TOKEN.red },
@@ -352,6 +356,7 @@ const LIVE_INCIDENTS = [
   { type: "Resolved",   area: "Kothrud",       time: "34 min ago", dot: TOKEN.teal },
 ];
 
+// Example values, labelled as such on the page.
 const WARD_SCORES = [
   { name: "Aundh",         score: 84, color: TOKEN.teal  },
   { name: "Baner",         score: 82, color: TOKEN.teal  },
@@ -364,15 +369,67 @@ const WARD_SCORES = [
 ];
 
 const STATS = [
-  { value: "65",   label: "Police stations mapped",  suffix: "" },
-  { value: "120",  label: "Hospitals indexed",        suffix: "+" },
-  { value: "2.4M", label: "Crime records ingested",   suffix: "" },
-  { value: "99.9", label: "SOS uptime",               suffix: "%" },
+  { value: "15",  label: "Police stations mapped", suffix: "" },
+  { value: "14",  label: "Hospitals mapped",       suffix: "" },
+  { value: "596", label: "Sample crime records",   suffix: "" },
+  { value: "10",  label: "Safety factors",         suffix: "" },
 ];
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
+const NAV_LINKS = ["Dashboard", "Heatmap", "Routes", "Report"].map(label => ({ label, href: `/${label.toLowerCase()}` }));
+
+/** What to call the user: full name, else the email or phone they log in with. */
+function describeUser(user: AuthUser) {
+  const name    = user.fullName.trim();
+  const contact = user.phone ?? user.email ?? "";
+  const words   = name.split(/\s+/).filter(Boolean);
+  const fallback = user.email?.split("@")[0] || user.phone || "Account";
+  return {
+    name:     name || fallback,
+    first:    words[0] ?? fallback,
+    contact,
+    initials: words.length
+      ? [words[0], ...(words.length > 1 ? [words[words.length - 1]] : [])].map(w => Array.from(w)[0]).join("").toUpperCase()
+      : user.email ? user.email[0].toUpperCase() : user.phone?.slice(-2) ?? "?",
+  };
+}
+
+function AccountMenu({ user }: { user: AuthUser }) {
+  const logout = useAuthStore(s => s.logout);
+  const { name, first, contact, initials } = describeUser(user);
+  return (
+    <HeaderMenu
+      label={`Account menu for ${name}`}
+      buttonClassName="flex items-center gap-2 h-9 rounded-full lg:pr-3 lg:border lg:border-[#1E2D4D] lg:hover:border-[#7C5CFC] transition-colors"
+      header={
+        <>
+          <div className="text-sm font-semibold truncate" style={{ color: TOKEN.textPrimary }}>{name}</div>
+          {contact && contact !== name && (
+            <div className="mono text-xs truncate mt-0.5" style={{ color: TOKEN.textSecondary }}>{contact}</div>
+          )}
+        </>
+      }
+      items={[
+        { label: "Dashboard",          href: "/dashboard" },
+        { label: "Heatmap",            href: "/heatmap", className: "md:hidden" },
+        { label: "Routes",             href: "/routes",  className: "md:hidden" },
+        { label: "Profile",            href: "/profile" },
+        { label: "Report an incident", href: "/report" },
+        { label: "Log out",            onSelect: () => void logout(false, "/") },
+      ]}
+    >
+      <span className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold text-white flex-shrink-0" style={{ background: TOKEN.violet }}>
+        {initials}
+      </span>
+      <span className="hidden lg:block max-w-[96px] truncate text-sm font-semibold" style={{ color: TOKEN.textPrimary }}>{first}</span>
+    </HeaderMenu>
+  );
+}
+
 function Nav({ onCTAClick }: { onCTAClick: () => void }) {
+  const authChecked = useAuthStore(s => s.authChecked);
+  const user        = useAuthStore(s => (s.isAuthenticated ? s.user : null));
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
     const h = () => setScrolled(window.scrollY > 20);
@@ -386,9 +443,9 @@ function Nav({ onCTAClick }: { onCTAClick: () => void }) {
         scrolled ? "nav-blur" : "bg-transparent"
       }`}
     >
-      <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
         {/* Logo */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           <div
             className="w-8 h-8 rounded-lg flex items-center justify-center"
             style={{ background: TOKEN.violet }}
@@ -400,41 +457,61 @@ function Nav({ onCTAClick }: { onCTAClick: () => void }) {
           <span className="text-lg font-bold tracking-tight">
             Safe<span style={{ color: TOKEN.violet }}>Pune</span>
           </span>
-          {/* Live indicator */}
-          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full" style={{ background: "rgba(15,196,167,0.1)", border: "1px solid rgba(15,196,167,0.2)" }}>
-            <div className="w-1.5 h-1.5 rounded-full alert-dot" style={{ background: TOKEN.teal }} />
-            <span className="mono text-xs" style={{ color: TOKEN.teal }}>LIVE</span>
+          {/* Demo indicator: the crime data is sample data */}
+          <div className="flex items-center gap-1.5 px-1.5 sm:px-2 py-0.5 rounded-full" style={{ background: "rgba(15,196,167,0.1)", border: "1px solid rgba(15,196,167,0.2)" }}>
+            <div className="hidden min-[380px]:block w-1.5 h-1.5 rounded-full alert-dot" style={{ background: TOKEN.teal }} />
+            <span className="mono text-xs" style={{ color: TOKEN.teal }}>DEMO</span>
           </div>
         </div>
 
         {/* Desktop nav links */}
         <div className="hidden md:flex items-center gap-6 text-sm" style={{ color: TOKEN.textSecondary }}>
-          {["Dashboard", "Heatmap", "Routes", "Report"].map(link => (
-            <a
-              key={link}
-              href={`/${link.toLowerCase()}`}
-              className="hover:text-white transition-colors duration-200"
-            >
-              {link}
+          {NAV_LINKS.map(({ label, href }) => (
+            <a key={href} href={href} className="hover:text-white transition-colors duration-200">
+              {label}
             </a>
           ))}
         </div>
 
-        {/* CTA */}
-        <div className="flex items-center gap-3">
-          <a
-            href="/login"
-            className="hidden md:block text-sm px-4 py-2 rounded-lg btn-ghost"
-            style={{ color: TOKEN.textSecondary }}
-          >
-            Sign in
-          </a>
-          <button
-            onClick={onCTAClick}
-            className="text-sm px-5 py-2 rounded-lg font-semibold text-white btn-primary"
-          >
-            Get started
-          </button>
+        {/* Account area: fixed width from lg up, so the links don't move when the login state arrives */}
+        <div className="flex items-center justify-end gap-2 sm:gap-3 lg:w-[280px]">
+          {!authChecked ? (
+            <div className="h-9 w-36 md:w-56 rounded-lg" style={{ background: TOKEN.navyCard }} aria-hidden="true" data-testid="auth-placeholder" />
+          ) : user ? (
+            <>
+              <a href="/dashboard" className="hidden sm:block text-sm px-5 py-2 rounded-lg font-semibold text-white btn-primary">
+                Open map
+              </a>
+              <AccountMenu user={user} />
+            </>
+          ) : (
+            <>
+              <a
+                href="/login"
+                className="hidden md:block text-sm px-4 py-2 rounded-lg btn-ghost"
+                style={{ color: TOKEN.textSecondary }}
+              >
+                Sign in
+              </a>
+              <button
+                onClick={onCTAClick}
+                className="text-sm px-3 sm:px-5 py-2 rounded-lg font-semibold text-white btn-primary whitespace-nowrap"
+              >
+                Get started
+              </button>
+              <div className="md:hidden">
+                <HeaderMenu
+                  label="Menu"
+                  buttonClassName="w-9 h-9 rounded-lg flex items-center justify-center border border-[#1E2D4D] text-[#7A8BB0]"
+                  items={[{ label: "Sign in", href: "/login" }, ...NAV_LINKS]}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-5 h-5" aria-hidden="true">
+                    <path d="M4 7h16M4 12h16M4 17h16"/>
+                  </svg>
+                </HeaderMenu>
+              </div>
+            </>
+          )}
         </div>
       </div>
     </nav>
@@ -478,7 +555,7 @@ function ScoreRing({ score, size = 120, strokeWidth = 6 }: { score: number; size
 }
 
 function MiniMap() {
-  // A stylised SVG city grid as placeholder for the Google Maps API widget
+  // A stylised SVG city grid as illustration of the real map
   return (
     <div
       className="relative w-full rounded-2xl overflow-hidden scanline"
@@ -563,7 +640,7 @@ function MiniMap() {
           className="flex items-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm text-white btn-primary"
         >
           <div className="w-4 h-4"><Icon.Map /></div>
-          Open live map
+          Open map
         </a>
       </div>
     </div>
@@ -578,7 +655,7 @@ function LiveIncidentTicker() {
     >
       <div className="flex items-center gap-1.5 flex-shrink-0">
         <div className="w-1.5 h-1.5 rounded-full alert-dot" style={{ background: TOKEN.red }}/>
-        <span className="mono text-xs font-medium" style={{ color: TOKEN.red }}>LIVE</span>
+        <span className="mono text-xs font-medium" style={{ color: TOKEN.red }}>DEMO</span>
       </div>
       <div className="h-4 w-px" style={{ background: TOKEN.navyBorder }}/>
       <div className="flex-1 overflow-hidden" style={{ height: 20 }}>
@@ -699,7 +776,7 @@ export default function HomePage() {
             }}
           >
             <div className="w-1.5 h-1.5 rounded-full alert-dot" style={{ background: TOKEN.teal }}/>
-            Real-time women safety intelligence for Pune
+            Women's safety map for Pune · demo with sample data
           </div>
 
           {/* Headline */}
@@ -714,9 +791,9 @@ export default function HomePage() {
             className="fade-slide delay-2 text-center max-w-2xl mb-10 leading-relaxed"
             style={{ fontSize: "clamp(1rem, 2vw, 1.2rem)", color: TOKEN.textSecondary }}
           >
-            SafePune combines 11 live data sources — crime records, community
-            reports, street lighting, and proximity to police — into a single
-            real-time safety score for every corner of Pune city.
+            SafePune combines 10 safety factors, including crime records, community
+            reports, street lighting and distance to police, into a single
+            safety score for any point in Pune.
           </p>
 
           {/* Search bar */}
@@ -744,7 +821,7 @@ export default function HomePage() {
                 value={searchValue}
                 onChange={e => setSearchValue(e.target.value)}
                 placeholder="Search any location in Pune…"
-                className="flex-1 bg-transparent outline-none text-base"
+                className="flex-1 min-w-0 bg-transparent outline-none text-base"
                 style={{ color: TOKEN.textPrimary, fontFamily: "Syne, sans-serif" }}
               />
               <button
@@ -802,14 +879,14 @@ export default function HomePage() {
               <div>
                 <div className="flex items-center gap-2 mb-3">
                   <div className="w-1 h-5 rounded-full" style={{ background: TOKEN.violet }}/>
-                  <span className="mono text-sm font-medium" style={{ color: TOKEN.violet }}>LIVE CITY VIEW</span>
+                  <span className="mono text-sm font-medium" style={{ color: TOKEN.violet }}>CITY VIEW</span>
                 </div>
                 <h2 className="text-3xl font-bold mb-4" style={{ color: TOKEN.textPrimary }}>
                   Pune safety at a glance
                 </h2>
                 <p className="mb-6 leading-relaxed" style={{ color: TOKEN.textSecondary }}>
-                  Score bubbles update every 5 minutes. Colour-coded heatmap blobs
-                  show incident density across all 128 Pune wards.
+                  Score bubbles rate an area from 0 to 100. The heatmap colours show
+                  where incidents cluster. This preview is an illustration.
                 </p>
                 <MiniMap />
               </div>
@@ -818,13 +895,13 @@ export default function HomePage() {
               <div>
                 <div className="flex items-center gap-2 mb-3">
                   <div className="w-1 h-5 rounded-full" style={{ background: TOKEN.teal }}/>
-                  <span className="mono text-sm font-medium" style={{ color: TOKEN.teal }}>WARD RANKINGS</span>
+                  <span className="mono text-sm font-medium" style={{ color: TOKEN.teal }}>EXAMPLE SCORES</span>
                 </div>
                 <h2 className="text-3xl font-bold mb-4" style={{ color: TOKEN.textPrimary }}>
-                  Current safety scores
+                  How areas compare
                 </h2>
                 <p className="mb-8 leading-relaxed" style={{ color: TOKEN.textSecondary }}>
-                  Overall composite score for the most active Pune wards right now.
+                  Example scores for eight areas. Open the map for the computed ones.
                 </p>
 
                 {/* Score bars */}
@@ -859,14 +936,14 @@ export default function HomePage() {
                 >
                   <ScoreRing score={74} size={88} strokeWidth={5} />
                   <div>
-                    <div className="text-sm mb-1" style={{ color: TOKEN.textSecondary }}>Your area</div>
+                    <div className="text-sm mb-1" style={{ color: TOKEN.textSecondary }}>Example area</div>
                     <div className="text-lg font-bold mb-1" style={{ color: TOKEN.textPrimary }}>Kothrud</div>
                     <div
                       className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold"
                       style={{ background: `${TOKEN.teal}18`, color: TOKEN.teal }}
                     >
                       <div className="w-1.5 h-1.5 rounded-full" style={{ background: TOKEN.teal }}/>
-                      Safe — score updated 2 min ago
+                      Safe
                     </div>
                   </div>
                 </div>
@@ -888,8 +965,8 @@ export default function HomePage() {
                 Everything you need to move <span className="gradient-text">safely</span>
               </h2>
               <p className="max-w-xl mx-auto" style={{ color: TOKEN.textSecondary }}>
-                Built specifically for women in Pune. Every feature designed around
-                the real safety concerns our community told us mattered most.
+                Built for women in Pune: check a place, plan a safer route,
+                report an incident and call for help.
               </p>
             </div>
 
@@ -955,12 +1032,12 @@ export default function HomePage() {
 
                 <div className="flex-1 text-center md:text-left">
                   <h2 className="text-3xl font-bold mb-3" style={{ color: TOKEN.textPrimary }}>
-                    Emergency? One tap away.
+                    Emergency? Hold for SOS.
                   </h2>
                   <p className="mb-6 leading-relaxed" style={{ color: TOKEN.textSecondary }}>
-                    Trigger a silent SOS that instantly notifies your 5 trusted
-                    contacts and the nearest Pune Police station with your live GPS —
-                    all within 5 seconds.
+                    Hold the SOS button to alert up to 5 trusted contacts with your
+                    location. You also see the nearest police station and a one-tap
+                    button to call 112.
                   </p>
                   <div className="flex flex-wrap gap-3 justify-center md:justify-start">
                     <a
@@ -991,16 +1068,16 @@ export default function HomePage() {
         <section className="py-14 px-6" style={{ borderTop: `1px solid ${TOKEN.navyBorder}` }}>
           <div className="max-w-5xl mx-auto text-center">
             <p className="mb-8 text-sm uppercase tracking-widest font-medium" style={{ color: TOKEN.textMuted }}>
-              Data sourced from
+              Built with open data and tools
             </p>
             <div className="flex flex-wrap gap-6 justify-center items-center">
               {[
-                "National Crime Records Bureau",
-                "Pune Police Commissionerate",
-                "Pune Smart City (PSCDL)",
-                "NCRB",
-                "PMC Open Data",
-                "NHA Health Facility Registry",
+                "OpenStreetMap",
+                "OpenFreeMap",
+                "MapLibre",
+                "Valhalla routing",
+                "Photon search",
+                "PostGIS",
               ].map(org => (
                 <div
                   key={org}
@@ -1031,7 +1108,7 @@ export default function HomePage() {
               <span className="font-bold">Safe<span style={{ color: TOKEN.violet }}>Pune</span></span>
             </div>
             <p className="text-sm text-center" style={{ color: TOKEN.textMuted }}>
-              Built for the women of Pune. Open data. Anonymous reporting. Always free.
+              Built for the women of Pune. Demo version: the crime data is synthetic.
             </p>
             <div className="flex gap-4 text-sm" style={{ color: TOKEN.textSecondary }}>
               <a href="/privacy" className="hover:text-white transition-colors">Privacy</a>

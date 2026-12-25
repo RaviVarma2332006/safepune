@@ -184,13 +184,15 @@ interface AuthActions {
   initializeAuth: (force?: boolean) => Promise<void>;
 
   /**
-   * Log out: call the logout API endpoint, clear the store, and redirect
-   * to /login. Exported so the logout button, keyboard shortcut handler,
+   * Log out: call the logout API endpoint, clear the store, and load
+   * `redirectTo` (default /login). Exported so the logout button, keyboard shortcut handler,
    * and "session expired" toast can all use the same path.
    *
    * @param allDevices If true, revokes all refresh tokens for the user
+   * @param redirectTo Page to load afterwards. Always a full page load, so no
+   *                   data of the old user stays in memory.
    */
-  logout: (allDevices?: boolean) => Promise<void>;
+  logout: (allDevices?: boolean, redirectTo?: string) => Promise<void>;
 }
 
 type AuthStore = AuthState & AuthActions;
@@ -375,7 +377,7 @@ export const useAuthStore = create<AuthStore>()(
       },
 
       // ── logout ────────────────────────────────────────────────────────────
-      logout: async (allDevices = false) => {
+      logout: async (allDevices = false, redirectTo = '/login') => {
         set({ isLoading: true });
 
         try {
@@ -403,10 +405,10 @@ export const useAuthStore = create<AuthStore>()(
           initError:       null,
         });
 
-        // 4. Hard redirect to login — replaceState so the user can't
+        // 4. Hard redirect — replaceState so the user can't
         //    navigate "back" into the authenticated app
         if (typeof window !== 'undefined') {
-          window.location.replace('/login');
+          window.location.replace(redirectTo);
         }
       },
     }),
