@@ -4,18 +4,20 @@
  * SafePune — Report an incident
  * FILE: apps/web/app/(auth)/report/page.tsx
  *
- *   - Location: ?lat&lng[&locationName] from the map, "Use my current
- *     location" (GPS), or the server search (GET /maps/search). The chosen
- *     place name is shown; GPS / URL points are named via GET /maps/reverse.
+ *   - Location: ?lat&lng[&location] from the map, "Use my current location"
+ *     (GPS), or the server search (GET /maps/search). The latest selection
+ *     wins, and the card, the URL and the request always hold the same point
+ *     (lib/report-place.ts). Points without a name: GET /maps/reverse.
  *   - POST /reports with type, severity, description, occurred_at (defaults to
- *     now, never in the future), location_text and the anonymous flag.
+ *     now, never in the future), location_text and the anonymous flag
+ *     (on by default).
  *   - Logged out is fine while filling in: the submit's 401 makes the
  *     api-client send the user to /login?returnTo=/report. The form is kept
  *     in sessionStorage so it is still filled in when they come back.
  *   - API validation messages (`error.fields`) are shown next to each field.
  */
 
-import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import axios from 'axios';
@@ -26,6 +28,9 @@ import { usePlaceSearch, SEARCH_MIN_CHARS } from '@/hooks/usePlaceSearch';
 import { getApiErrorMessage, getApiFieldErrors, isApiError } from '@/lib/api-client';
 import { describeMapsError, reverseGeocode, type PlaceResult } from '@/lib/maps-api';
 import { buildReportPayload } from '@/lib/report-payload';
+import {
+  coordsText, fallbackName, inPune, makePlace, placeFromParams, placeToQuery, type ChosenPlace,
+} from '@/lib/report-place';
 import { createReport, REPORT_TYPES, type ReportType } from '@/lib/reports-api';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -38,17 +43,18 @@ const SEVERITY_LABELS: Record<number, string> = {
 };
 
 const DESC_MAX = 2000;
-const DRAFT_KEY = 'safepune_report_draft_v1';
-const PUNE = { minLat: 18.43, maxLat: 18.63, minLng: 73.73, maxLng: 73.99 };
-const inPune = (lat: number, lng: number) =>
-  lat >= PUNE.minLat && lat <= PUNE.maxLat && lng >= PUNE.minLng && lng <= PUNE.maxLng;
+const DRAFT_KEY = 'safepune_report_draft_v2';
+const OUTSIDE_PUNE = 'This place is outside Pune. Reports are for Pune only, so please choose another place.';
 
-interface ChosenPlace {
-  lat:    number;
-  lng:    number;
-  name:   string | null;
-  source: 'map' | 'gps' | 'search';
-}
+/**
+ * What the API really returns: GET /reports/recent (public) has no user data,
+ * and GET /reports (moderators) has the account id but no name or phone, for
+ * anonymous and other reports alike. Keep these texts in step with it.
+ */
+const ANONYMOUS_TEXT = {
+  on:  'Your name and phone number are not shown to the public or to moderators. The report is still linked to your account ID, so moderators can act on abuse.',
+  off: 'The report is not marked as anonymous. Your name and phone number are still not shown to the public or to moderators, who see only your account ID.',
+} as const;
 
 interface Draft {
   type:      ReportType | '';
@@ -111,25 +117,45 @@ function LocationPicker({
   const [gpsError, setGpsError] = useState<string | null>(null);
   const search = usePlaceSearch(open ? query : '');
 
+  // A GPS fix that arrives after another choice was made must not replace it.
+  const gpsRequest = useRef(0);
+  useEffect(() => {
+    if (!place) return;
+    gpsRequest.current += 1;
+    setLocating(false);
+    setGpsError(null);
+  }, [place]);
+
+  // "Change" removes the button that had the focus: move it into the picker.
+  const gpsButton    = useRef<HTMLButtonElement>(null);
+  const focusPicker  = useRef(false);
+  useEffect(() => {
+    if (place || !focusPicker.current) return;
+    focusPicker.current = false;
+    gpsButton.current?.focus();
+  }, [place]);
+
   const useGps = () => {
     setGpsError(null);
     if (!('geolocation' in navigator)) {
       setGpsError('Location is not available in this browser.');
       return;
     }
+    const request = ++gpsRequest.current;
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude: lat, longitude: lng } = pos.coords;
-        if (!inPune(lat, lng)) {
-          setLocating(false);
+      (pos) => {
+        if (request !== gpsRequest.current) return;
+        setLocating(false);
+        const here = makePlace(pos.coords.latitude, pos.coords.longitude, null, 'gps');
+        if (!here) {
           setGpsError('Your current location is outside Pune. Search for the place instead.');
           return;
         }
-        onChange({ lat, lng, name: null, source: 'gps' });
-        setLocating(false);
+        onChange(here);
       },
       (err) => {
+        if (request !== gpsRequest.current) return;
         setLocating(false);
         setGpsError(err.code === err.PERMISSION_DENIED
           ? 'Location permission was denied. Search for the place instead.'
@@ -140,7 +166,9 @@ function LocationPicker({
   };
 
   const pick = (r: PlaceResult) => {
-    onChange({ lat: r.lat, lng: r.lng, name: r.name, source: 'search' });
+    const found = makePlace(r.lat, r.lng, r.name, 'search');
+    if (!found) { setGpsError(OUTSIDE_PUNE); return; }
+    onChange(found);
     setQuery('');
     setOpen(false);
   };
@@ -164,11 +192,11 @@ function LocationPicker({
               {place.name ?? 'Finding the place name…'}
             </p>
             <p className="text-[11px] text-gray-500 mt-0.5">
-              {place.lat.toFixed(5)}, {place.lng.toFixed(5)} ·{' '}
+              <span data-testid="chosen-coords">{coordsText(place)}</span> ·{' '}
               {place.source === 'gps' ? 'your location' : place.source === 'map' ? 'from the map' : 'search'}
             </p>
           </div>
-          <button type="button" onClick={() => onChange(null)}
+          <button type="button" onClick={() => { focusPicker.current = true; onChange(null); }}
             className="text-xs text-gray-400 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded">
             Change
           </button>
@@ -178,6 +206,7 @@ function LocationPicker({
       {!place && (
         <>
           <button
+            ref={gpsButton}
             type="button"
             onClick={useGps}
             disabled={locating}
@@ -255,7 +284,7 @@ function ReportPageContent() {
   const [severity,  setSeverity]  = useState(3);
   const [desc,      setDesc]      = useState('');
   const [when,      setWhen]      = useState(() => toLocalInput(new Date()));
-  const [anonymous, setAnonymous] = useState(false);
+  const [anonymous, setAnonymous] = useState(true);
   const [place,     setPlace]     = useState<ChosenPlace | null>(null);
 
   const [loading,   setLoading]   = useState(false);
@@ -263,49 +292,78 @@ function ReportPageContent() {
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  // ── Initial state: saved draft (after a login round-trip) or ?lat&lng ─────
+  // ── Location: one setter keeps the card, the URL and the request in step ──
+  const placeRef  = useRef<ChosenPlace | null>(null);
+  const lastQuery = useRef<string | null>(null);   // the query string already applied
+
+  const selectPlace = useCallback((p: ChosenPlace | null) => {
+    placeRef.current = p;
+    setPlace(p);
+    setFieldErrors(({ lat: _l, lng: _g, location_text: _t, ...rest }) => rest);
+    // Next.js hooks into replaceState only after this page's first effects.
+    setTimeout(() => {
+      if (placeRef.current !== p || window.location.pathname !== '/report') return;
+      const query = placeToQuery(p);
+      lastQuery.current = query;
+      window.history.replaceState(null, '', query ? `/report?${query}` : '/report');
+    }, 0);
+  }, []);
+
+  // ── Saved draft (after a login round-trip), and ?lat&lng whenever it changes ──
   const initialised = useRef(false);
   useEffect(() => {
-    if (initialised.current) return;
-    initialised.current = true;
-
-    const draft = readDraft();
-    if (draft) {
-      setType(draft.type);
-      setSeverity(draft.severity);
-      setDesc(draft.desc);
-      setWhen(draft.when);
-      setAnonymous(draft.anonymous);
-      setPlace(draft.place);
-      return;
+    let draftPlace: ChosenPlace | null = null;
+    if (!initialised.current) {
+      initialised.current = true;
+      const draft = readDraft();
+      if (draft) {
+        setType(draft.type);
+        setSeverity(draft.severity);
+        setDesc(draft.desc);
+        setWhen(draft.when);
+        setAnonymous(draft.anonymous);
+        draftPlace = draft.place;
+      }
     }
 
-    const lat = Number(searchParams.get('lat'));
-    const lng = Number(searchParams.get('lng'));
-    if (searchParams.get('lat') && searchParams.get('lng') && inPune(lat, lng)) {
-      setPlace({ lat, lng, name: searchParams.get('locationName'), source: 'map' });
+    const query = searchParams.toString();
+    if (query === lastQuery.current) return;   // our own update
+    lastQuery.current = query;
+
+    // The URL is newer than a draft: its place wins.
+    const fromUrl = placeFromParams(searchParams);
+    if (fromUrl.kind === 'ok') {
+      selectPlace(fromUrl.place);
+    } else if (fromUrl.kind === 'outside') {
+      placeRef.current = null;
+      setPlace(null);
+      setFieldErrors((e) => ({ ...e, lat: OUTSIDE_PUNE }));
+    } else {
+      const keep = placeRef.current ?? draftPlace;
+      if (keep) selectPlace(keep);
     }
-  }, [searchParams]);
+  }, [searchParams, selectPlace]);
 
   // ── Name a GPS / map point that came without one ──────────────────────────
-  const placeKey = place ? `${place.lat},${place.lng}` : '';
+  const unnamed = place && !place.name ? place : null;
   useEffect(() => {
-    if (!place || place.name) return;
+    if (!unnamed) return;
     const ctrl = new AbortController();
-    reverseGeocode(place.lat, place.lng, ctrl.signal)
-      .then((r) => setPlace((p) => (p && `${p.lat},${p.lng}` === placeKey
-        ? { ...p, name: r.name ?? `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}` } : p)))
-      .catch(() => setPlace((p) => (p && !p.name ? { ...p, name: `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}` } : p)));
+    reverseGeocode(unnamed.lat, unnamed.lng, ctrl.signal)
+      .then((r) => r.name, () => null)
+      .then((name) => {
+        if (!ctrl.signal.aborted) selectPlace({ ...unnamed, name: name ?? fallbackName(unnamed) });
+      });
     return () => ctrl.abort();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [placeKey]);
+  }, [unnamed, selectPlace]);
 
   const maxWhen = useMemo(() => toLocalInput(new Date()), [loading, submitted]); // refreshed on each submit attempt
 
   const clientErrors = (): Record<string, string> => {
     const e: Record<string, string> = {};
     if (!type) e.report_type = 'Choose what happened';
-    if (!place) e.lat = 'Choose where it happened';
+    if (!place) e.lat = placeFromParams(searchParams).kind === 'outside' ? OUTSIDE_PUNE : 'Choose where it happened';
+    else if (!inPune(place.lat, place.lng)) e.lat = OUTSIDE_PUNE;
     const t = new Date(when).getTime();
     if (!when || Number.isNaN(t)) e.occurred_at = 'Choose when it happened';
     else if (t > Date.now() + 60_000) e.occurred_at = 'The time cannot be in the future';
@@ -336,7 +394,7 @@ function ReportPageContent() {
       } else if (isApiError(err, 'RATE_LIMITED')) {
         setFormError(getApiErrorMessage(err));
       } else if (isApiError(err, 'OUT_OF_BOUNDS')) {
-        setFieldErrors({ lat: 'This place is outside Pune. Reports are for Pune only.' });
+        setFieldErrors({ lat: OUTSIDE_PUNE });
       } else {
         const fields = getApiFieldErrors(err);
         if (Object.keys(fields).length > 0) {
@@ -370,8 +428,8 @@ function ReportPageContent() {
         <div className="text-center">
           <h2 className="text-xl font-bold text-white mb-2">Report submitted</h2>
           <p className="text-sm text-gray-500 leading-relaxed max-w-xs">
-            Thank you. Your report helps keep Pune safer. It is now pending review
-            {anonymous ? ' and is shown without your name' : ''}.
+            Thank you. Your report helps keep Pune safer. It appears
+            in the public feed without your name, and is waiting for review.
           </p>
         </div>
         <Link
@@ -409,7 +467,7 @@ function ReportPageContent() {
         </button>
         <div>
           <h1 className="text-base font-semibold text-white">Report an incident</h1>
-          <p className="text-xs text-gray-500">Anonymous reporting available</p>
+          <p className="text-xs text-gray-500">Reports are anonymous by default</p>
         </div>
       </div>
 
@@ -451,7 +509,7 @@ function ReportPageContent() {
         {/* Location */}
         <LocationPicker
           place={place}
-          onChange={(p) => { setPlace(p); setFieldErrors(({ lat: _l, lng: _g, location_text: _t, ...rest }) => rest); }}
+          onChange={selectPlace}
           error={fieldErrors.lat ?? fieldErrors.lng ?? fieldErrors.location_text}
         />
 
@@ -529,8 +587,9 @@ function ReportPageContent() {
         <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06]">
           <div>
             <p className="text-sm font-medium text-gray-300" id="anon-label">Submit anonymously</p>
-            <p className="text-xs text-gray-600 mt-0.5">
-              Your name is never shown publicly. Moderators can still act on abuse.
+            <p className="text-xs text-violet-300 mt-0.5">On by default</p>
+            <p className="text-xs text-gray-400 mt-1 leading-relaxed" data-testid="anon-text">
+              {anonymous ? ANONYMOUS_TEXT.on : ANONYMOUS_TEXT.off}
             </p>
           </div>
           <Toggle checked={anonymous} onChange={setAnonymous} labelledBy="anon-label" statusLabel="Anonymous" />

@@ -423,7 +423,7 @@ count, reports[] {id, report_type, severity, status, description (≤ ~140 chars
 No user ids, names or phone numbers.
 
 ### `GET /reports?page=1&limit=20 (≤ 50)&status=` (city_admin, moderator, super_admin; else 403 `FORBIDDEN`)
-`page, limit, total, total_pages, status, reports[]` = the POST shape plus `ward_name, reporter_user_id, upvote_count, downvote_count, fraud_flagged, reviewed_at, moderation_note`. `reporter_user_id` is present for anonymous reports too (moderation only).
+`page, limit, total, total_pages, status, reports[]` = the POST shape plus `ward_name, reporter_user_id, upvote_count, downvote_count, fraud_flagged, reviewed_at, moderation_note`. `reporter_user_id` is present for anonymous reports too (moderation only). No name or phone number is returned for any report; today `is_anonymous` is a stored flag and changes nothing else in either response. The text under the report form's switch says exactly this: change both together.
 
 ## 11. SOS endpoints and socket as built (2026-12-23)
 
