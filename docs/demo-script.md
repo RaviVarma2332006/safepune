@@ -7,7 +7,7 @@
 
 1. `docker compose up -d` (Docker Desktop must be running).
 2. `npm run dev` in the repo root. Wait for `Ready` from web and the API's "Health" line.
-3. `npm run demo:reset`: clears OTP limits for the demo phones, cancels any open SOS, removes `[TEST]` reports, restores Ananya's contacts and language.
+3. `npm run demo:reset`: clears OTP limits for the demo phones, cancels any open SOS, removes every report the demo users filed in the last 24 hours (not the seeded ones), restores Ananya's contacts and language.
 4. `npm run preflight -- --warm`: every line must say PASS. `--warm` first runs `npm run demo:warm` (about 1–1.5 minutes), which requests, one after another, the three route pairs below for the current hour and the next 5 hours, the score at Shivajinagar and every heatmap chip, and keeps those cached for 6 hours. So the demo never waits on routing. Run it again if the demo starts more than 5 hours later.
 5. Open http://localhost:3000/dashboard once and wait for the map, so the pages are compiled before the demo. Do the same for `/heatmap` and `/routes`.
 

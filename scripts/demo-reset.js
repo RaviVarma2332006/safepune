@@ -10,8 +10,8 @@
  *      attempts, hourly request counter, 60 s cooldown) and the cached
  *      "recent reports" ticker.
  *   2. SOS: cancels every open (active / resolving) alert of the demo users.
- *   3. Reports: deletes reports filed by demo users in the last 24 hours whose
- *      description starts with "[TEST]" (only those; seeded reports stay).
+ *   3. Reports: deletes EVERY report filed by the 8 demo users in the last 24
+ *      hours, whatever its text. Seeded reports and other users' reports stay.
  *   4. Ananya (+91 99000 00006): restores her 3 seeded trusted contacts and
  *      her seeded name and language.
  *
@@ -41,7 +41,9 @@ const ANANYA = {
     { name: 'Priya Sharma', phone: '+919900000005', relationship: 'friend',  priority: 3 },
   ],
 };
-const TEST_MARKER = '[TEST]';
+// Fixed ids in database/seeds/05_user_reports.sql. The API creates random
+// (version 4) ids, which can never start like this.
+const SEED_REPORT_IDS = 'e0000000-0000-0000-0000-%';
 
 // ── Steps ────────────────────────────────────────────────────────────────────
 
@@ -67,16 +69,16 @@ async function cancelOpenSos(db, userIds) {
   return `${r.rowCount} open alert(s) cancelled`;
 }
 
-async function deleteTestReports(db, userIds) {
+async function deleteRecentReports(db, userIds) {
   const r = await db.query(
     `DELETE FROM user_reports
       WHERE reporter_user_id = ANY($1::uuid[])
         AND created_at > NOW() - INTERVAL '1 day'
-        AND description LIKE $2
+        AND id::text NOT LIKE $2
       RETURNING id`,
-    [userIds, `${TEST_MARKER}%`],
+    [userIds, SEED_REPORT_IDS],
   );
-  return `${r.rowCount} test report(s) deleted (description starts with "${TEST_MARKER}", last 24 h)`;
+  return `${r.rowCount} report(s) removed (filed by demo users in the last 24 h; seeded reports kept)`;
 }
 
 async function restoreAnanya(db) {
@@ -158,7 +160,7 @@ async function main() {
     console.log(`found ${userIds.length} of ${DEMO_PHONES.length} demo users\n`);
 
     await step('SOS', () => cancelOpenSos(db, userIds));
-    await step('Reports', () => deleteTestReports(db, userIds));
+    await step('Reports', () => deleteRecentReports(db, userIds));
     await step('Ananya', () => restoreAnanya(db));
   } catch (e) {
     failed++;
@@ -173,4 +175,6 @@ async function main() {
   if (failed) process.exitCode = 1;
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { deleteRecentReports };
