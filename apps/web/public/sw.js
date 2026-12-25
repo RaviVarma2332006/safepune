@@ -19,13 +19,13 @@
  * must reach the server now or fail visibly (the page then offers Call 112),
  * never be replayed later from a queue.
  *
- * Bump CACHE_VERSION when this file's caching rules change; old caches are
+ * Bump CACHE_VERSION when this file's caching rules or /offline change; old caches are
  * deleted on activate.
  */
 
 'use strict';
 
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v4';
 const CACHE_NAME    = `safepune-static-${CACHE_VERSION}`;
 const OFFLINE_URL   = '/offline';
 

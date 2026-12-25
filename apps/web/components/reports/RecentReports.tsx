@@ -16,13 +16,14 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { fetchRecentReports, reportTypeLabel } from '@/lib/reports-api';
+import { cssColor } from '@/lib/theme';
 
 const POLL_MS   = 60_000;
 const ROTATE_MS = 4_000;
 const MAX_ROWS  = 5;
 
 function severityColor(severity: number): string {
-  return severity >= 4 ? '#E05C5C' : severity === 3 ? '#F4A642' : '#B5A8FF';
+  return cssColor(severity >= 4 ? 'bad' : severity === 3 ? 'fair' : 'accent-pale');
 }
 
 function timeAgo(iso: string): string {
@@ -54,7 +55,7 @@ export default function RecentReports() {
 
   if (count === 0) {
     return (
-      <p className="flex-1 min-w-0 truncate text-xs text-gray-400" role="status">
+      <p className="flex-1 min-w-0 truncate text-xs text-ink-400" role="status">
         {isPending ? 'Loading community reports…'
           : isError ? 'Community reports are unavailable right now'
           : 'No recent community reports'}
@@ -73,11 +74,11 @@ export default function RecentReports() {
             transition-opacity duration-500 motion-reduce:transition-none
             ${i === current ? 'opacity-100' : 'opacity-0'}`}
         >
-          <span className="min-w-0 truncate text-xs leading-4 text-gray-300">
+          <span className="min-w-0 truncate text-xs leading-4 text-ink-300">
             <span style={{ color: severityColor(r.severity) }}>{reportTypeLabel(r.reportType)}</span>
             {r.area ? <> — {r.area}</> : null}
           </span>
-          <span className="flex-shrink-0 truncate text-[10px] leading-4 text-gray-400">
+          <span className="flex-shrink-0 truncate text-[10px] leading-4 text-ink-400">
             {timeAgo(r.createdAt)}{r.status === 'pending' ? ' · unverified' : ''}
           </span>
         </li>

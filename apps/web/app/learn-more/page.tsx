@@ -40,20 +40,20 @@ export default function LearnMorePage() {
       title="How SOS works"
       intro="One button tells the people you trust that you need help and where you are. Here is exactly what it does, and what it doesn’t."
     >
-      <p className="mt-6 px-4 py-3 rounded-xl border border-[#E8404A]/40 bg-[#E8404A]/10 leading-relaxed">
+      <p className="mt-6 px-4 py-3 rounded-xl border border-site-red/40 bg-site-red/10 leading-relaxed">
         <strong>In danger right now?</strong>{' '}
-        <a href="tel:112" className="font-semibold text-[#FF8F96] underline underline-offset-2">Call 112</a> first.
+        <a href="tel:112" className="font-semibold text-site-red-soft underline underline-offset-2">Call 112</a> first.
         SafePune does not alert the police or any emergency service.
       </p>
 
       <Section title="Step by step">
         <ol className="space-y-4">
           {STEPS.map((s, i) => (
-            <li key={s.title} className="flex gap-4 p-4 sm:p-5 rounded-2xl bg-[#111A30] border border-[#1E2D4D]">
-              <span className="w-9 h-9 flex-shrink-0 rounded-full flex items-center justify-center font-bold text-white bg-[#7C5CFC]" aria-hidden="true">{i + 1}</span>
+            <li key={s.title} className="flex gap-4 p-4 sm:p-5 rounded-2xl bg-site-card border border-site-line">
+              <span className="w-9 h-9 flex-shrink-0 rounded-full flex items-center justify-center font-bold text-on-accent bg-brand" aria-hidden="true">{i + 1}</span>
               <div className="min-w-0">
                 <h3 className="font-bold text-lg">{s.title}</h3>
-                <p className="mt-1 leading-relaxed text-[#B4C0DC]">{s.body}</p>
+                <p className="mt-1 leading-relaxed text-site-body">{s.body}</p>
               </div>
             </li>
           ))}
@@ -62,8 +62,8 @@ export default function LearnMorePage() {
 
       <Section title="Also on the SOS screen">
         <BulletList items={[
-          <><strong className="text-[#E8EDF8]">Call 112.</strong> A button that opens your phone’s dialler, before and during an alert. It works without mobile data, as long as your phone can make calls.</>,
-          <><strong className="text-[#E8EDF8]">Fake call.</strong> While an alert is active, you can show a pretend incoming call to give yourself a reason to step away.</>,
+          <><strong className="text-site-fg">Call 112.</strong> A button that opens your phone’s dialler, before and during an alert. It works without mobile data, as long as your phone can make calls.</>,
+          <><strong className="text-site-fg">Fake call.</strong> While an alert is active, you can show a pretend incoming call to give yourself a reason to step away.</>,
         ]} />
       </Section>
 
@@ -80,9 +80,9 @@ export default function LearnMorePage() {
 
       <Section title="Who sees what">
         <BulletList items={[
-          <><strong className="text-[#E8EDF8]">Your contacts</strong> see only the SMS messages. The map link shows one fixed spot, where you were when the alert was sent. It doesn’t follow you, and it keeps working after the alert ends.</>,
-          <><strong className="text-[#E8EDF8]">You and SafePune’s admins and moderators</strong> can see an alert and its location updates. Your contacts can’t.</>,
-          <><strong className="text-[#E8EDF8]">After it ends</strong>, no more locations are collected. The alert and the locations already sent stay stored in SafePune’s database.</>,
+          <><strong className="text-site-fg">Your contacts</strong> see only the SMS messages. The map link shows one fixed spot, where you were when the alert was sent. It doesn’t follow you, and it keeps working after the alert ends.</>,
+          <><strong className="text-site-fg">You and SafePune’s admins and moderators</strong> can see an alert and its location updates. Your contacts can’t.</>,
+          <><strong className="text-site-fg">After it ends</strong>, no more locations are collected. The alert and the locations already sent stay stored in SafePune’s database.</>,
           'You can cancel during the countdown, before anything is sent, or at any time while the alert is active.',
         ]} />
       </Section>

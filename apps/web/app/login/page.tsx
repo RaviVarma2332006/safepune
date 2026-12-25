@@ -69,6 +69,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import type { AuthUser } from '@/stores/auth-store';
 import type { RequestOtpResponse, VerifyOtpResponse } from '@/types/api.types';
 import { safeReturnTo } from '@/lib/auth-session';
+import { cssColor, withAlpha } from '@/lib/theme';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — CONSTANTS
@@ -141,18 +142,18 @@ function PrimaryButton({
       disabled={disabled || loading}
       className={[
         'w-full h-12 rounded-xl font-semibold text-sm tracking-wide',
-        'bg-violet-600 text-white',
+        'bg-accent-600 text-on-accent',
         'transition-all duration-200',
         'flex items-center justify-center gap-2',
-        'focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0E1117]',
+        'focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas',
         loading || disabled
           ? 'opacity-50 cursor-not-allowed'
-          : 'hover:bg-violet-500 active:scale-[0.98]',
+          : 'hover:bg-accent-500 active:scale-[0.98]',
       ].join(' ')}
     >
       {loading && (
         <svg
-          className="w-4 h-4 animate-spin text-white/70"
+          className="w-4 h-4 animate-spin text-on-accent/70"
           viewBox="0 0 24 24"
           fill="none"
           aria-hidden="true"
@@ -178,10 +179,10 @@ function ErrorBanner({ message }: { message: string }) {
       role="alert"
       aria-live="assertive"
       aria-atomic="true"
-      className="flex items-start gap-3 rounded-xl bg-red-500/10 border border-red-500/20 px-4 py-3"
+      className="flex items-start gap-3 rounded-xl bg-danger-500/10 border border-danger-500/20 px-4 py-3"
     >
       <svg
-        viewBox="0 0 24 24" fill="none" stroke="#E05C5C"
+        viewBox="0 0 24 24" fill="none" stroke={cssColor('bad')}
         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
         className="w-4 h-4 flex-shrink-0 mt-0.5"
         aria-hidden="true"
@@ -190,7 +191,7 @@ function ErrorBanner({ message }: { message: string }) {
         <line x1="12" y1="8" x2="12" y2="12" />
         <line x1="12" y1="16" x2="12.01" y2="16" />
       </svg>
-      <p className="text-sm text-red-400 leading-snug">{message}</p>
+      <p className="text-sm text-danger-400 leading-snug">{message}</p>
     </div>
   );
 }
@@ -255,14 +256,14 @@ function PhoneStep({ onSuccess }: PhoneStepProps) {
 
       {/* Phone input */}
       <div className="flex flex-col gap-1.5">
-        <label htmlFor="phone" className="text-sm font-medium text-gray-400">
+        <label htmlFor="phone" className="text-sm font-medium text-ink-400">
           Mobile number
         </label>
-        <div className="flex rounded-xl overflow-hidden border border-white/10 bg-[#161B25] focus-within:border-violet-500/60 focus-within:ring-1 focus-within:ring-violet-500/30 transition-all">
+        <div className="flex rounded-xl overflow-hidden border border-line/10 bg-surface focus-within:border-accent-500/60 focus-within:ring-1 focus-within:ring-accent-500/30 transition-all">
           {/* +91 prefix */}
-          <div className="flex items-center gap-1.5 px-3 border-r border-white/10 bg-white/[0.03]">
+          <div className="flex items-center gap-1.5 px-3 border-r border-line/10 bg-overlay/[0.03]">
             <span className="text-base" aria-hidden="true">🇮🇳</span>
-            <span className="text-sm text-gray-400 font-mono">+91</span>
+            <span className="text-sm text-ink-400 font-mono">+91</span>
           </div>
           <input
             ref={inputRef}
@@ -278,13 +279,13 @@ function PhoneStep({ onSuccess }: PhoneStepProps) {
             aria-describedby={error ? 'phone-error' : undefined}
             aria-invalid={!!error}
             className={[
-              'flex-1 bg-transparent px-4 py-3.5 text-base text-gray-100',
-              'placeholder:text-gray-600 outline-none font-mono tracking-widest',
+              'flex-1 bg-transparent px-4 py-3.5 text-base text-ink-100',
+              'placeholder:text-ink-600 outline-none font-mono tracking-widest',
             ].join(' ')}
           />
         </div>
         {error && (
-          <p id="phone-error" className="text-xs text-red-400 leading-snug" role="alert" aria-live="assertive">
+          <p id="phone-error" className="text-xs text-danger-400 leading-snug" role="alert" aria-live="assertive">
             {error}
           </p>
         )}
@@ -294,7 +295,7 @@ function PhoneStep({ onSuccess }: PhoneStepProps) {
         Send OTP
       </PrimaryButton>
 
-      <p className="text-xs text-center text-gray-600 leading-relaxed">
+      <p className="text-xs text-center text-ink-600 leading-relaxed">
         A 6-digit code will be sent to this number via SMS.
         Standard messaging rates may apply.
       </p>
@@ -349,7 +350,7 @@ function EmailStep({ onSuccess }: { onSuccess: (email: string) => void }) {
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
-        <label htmlFor="email" className="text-sm font-medium text-gray-400">
+        <label htmlFor="email" className="text-sm font-medium text-ink-400">
           Email address
         </label>
         <input
@@ -368,13 +369,13 @@ function EmailStep({ onSuccess }: { onSuccess: (email: string) => void }) {
           aria-describedby={error ? 'email-error' : undefined}
           aria-invalid={!!error}
           className={[
-            'rounded-xl border border-white/10 bg-[#161B25] px-4 py-3.5 text-base text-gray-100',
-            'placeholder:text-gray-600 outline-none transition-all',
-            'focus:border-violet-500/60 focus:ring-1 focus:ring-violet-500/30',
+            'rounded-xl border border-line/10 bg-surface px-4 py-3.5 text-base text-ink-100',
+            'placeholder:text-ink-600 outline-none transition-all',
+            'focus:border-accent-500/60 focus:ring-1 focus:ring-accent-500/30',
           ].join(' ')}
         />
         {error && (
-          <p id="email-error" className="text-xs text-red-400 leading-snug" role="alert" aria-live="assertive">
+          <p id="email-error" className="text-xs text-danger-400 leading-snug" role="alert" aria-live="assertive">
             {error}
           </p>
         )}
@@ -384,7 +385,7 @@ function EmailStep({ onSuccess }: { onSuccess: (email: string) => void }) {
         Send code
       </PrimaryButton>
 
-      <p className="text-xs text-center text-gray-600 leading-relaxed">
+      <p className="text-xs text-center text-ink-600 leading-relaxed">
         A 6-digit code will be sent to this address. Check your spam folder if it
         doesn&apos;t arrive within a minute.
       </p>
@@ -574,11 +575,11 @@ function OtpStep({ target, onSuccess, onChangeTarget }: OtpStepProps) {
               disabled={loading}
               className={[
                 'w-11 h-14 rounded-xl text-center text-xl font-mono font-semibold',
-                'bg-[#161B25] border transition-all duration-150 outline-none',
-                'focus:border-violet-500 focus:ring-1 focus:ring-violet-500/30',
+                'bg-surface border transition-all duration-150 outline-none',
+                'focus:border-accent-500 focus:ring-1 focus:ring-accent-500/30',
                 digit
-                  ? 'border-violet-500/60 text-violet-300'
-                  : 'border-white/10 text-gray-300',
+                  ? 'border-accent-500/60 text-accent-300'
+                  : 'border-line/10 text-ink-300',
                 loading ? 'opacity-50 cursor-not-allowed' : '',
               ].join(' ')}
             />
@@ -586,7 +587,7 @@ function OtpStep({ target, onSuccess, onChangeTarget }: OtpStepProps) {
         </div>
 
         {error && (
-          <p className="text-xs text-center text-red-400 leading-snug" role="alert" aria-live="assertive">
+          <p className="text-xs text-center text-danger-400 leading-snug" role="alert" aria-live="assertive">
             {error}
           </p>
         )}
@@ -595,11 +596,11 @@ function OtpStep({ target, onSuccess, onChangeTarget }: OtpStepProps) {
       {/* Loading indicator while verifying */}
       {loading && (
         <div className="flex items-center justify-center gap-2 py-1">
-          <svg className="w-4 h-4 animate-spin text-violet-400" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <svg className="w-4 h-4 animate-spin text-accent-400" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3"
               strokeDasharray="31.4" strokeDashoffset="10" strokeLinecap="round"/>
           </svg>
-          <span className="text-sm text-gray-500">Verifying…</span>
+          <span className="text-sm text-ink-500">Verifying…</span>
         </div>
       )}
 
@@ -619,7 +620,7 @@ function OtpStep({ target, onSuccess, onChangeTarget }: OtpStepProps) {
         <button
           type="button"
           onClick={onChangeTarget}
-          className="text-gray-500 hover:text-gray-300 transition-colors"
+          className="text-ink-500 hover:text-ink-300 transition-colors"
         >
           {ch.change}
         </button>
@@ -632,8 +633,8 @@ function OtpStep({ target, onSuccess, onChangeTarget }: OtpStepProps) {
           className={[
             'font-medium transition-colors',
             cooldown > 0 || resending
-              ? 'text-gray-600 cursor-not-allowed'
-              : 'text-violet-400 hover:text-violet-300',
+              ? 'text-ink-600 cursor-not-allowed'
+              : 'text-accent-400 hover:text-accent-300',
           ].join(' ')}
         >
           {resending
@@ -721,15 +722,15 @@ function GoogleButton({ onSuccess, onError }: GoogleButtonProps) {
       className={[
         'w-full h-12 rounded-xl font-medium text-sm',
         'flex items-center justify-center gap-3',
-        'bg-white/[0.04] border border-white/10 text-gray-300',
-        'hover:bg-white/[0.07] hover:border-white/20 transition-all duration-200',
-        'focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0E1117]',
+        'bg-overlay/[0.04] border border-line/10 text-ink-300',
+        'hover:bg-overlay/[0.07] hover:border-line/20 transition-all duration-200',
+        'focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas',
         loading ? 'opacity-50 cursor-not-allowed' : 'active:scale-[0.98]',
       ].join(' ')}
       aria-label="Sign in with Google"
     >
       {loading ? (
-        <svg className="w-4 h-4 animate-spin text-gray-500" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <svg className="w-4 h-4 animate-spin text-ink-500" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3"
             strokeDasharray="31.4" strokeDashoffset="10" strokeLinecap="round"/>
         </svg>
@@ -793,7 +794,7 @@ function LoginPageContent() {
   // ─────────────────────────────────────────────────────────────────────────
 
   return (
-    <div className="min-h-screen bg-[#0E1117] flex flex-col">
+    <div className="min-h-screen bg-canvas flex flex-col">
 
       {/* Background grid */}
       <div
@@ -801,8 +802,8 @@ function LoginPageContent() {
         aria-hidden="true"
         style={{
           backgroundImage: `
-            linear-gradient(rgba(155,143,255,0.025) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(155,143,255,0.025) 1px, transparent 1px)
+            linear-gradient(${withAlpha(cssColor('grid-line'), 0.025)} 1px, transparent 1px),
+            linear-gradient(90deg, ${withAlpha(cssColor('grid-line'), 0.025)} 1px, transparent 1px)
           `,
           backgroundSize: '40px 40px',
         }}
@@ -813,7 +814,7 @@ function LoginPageContent() {
         className="fixed top-0 left-1/2 -translate-x-1/2 w-96 h-64 pointer-events-none"
         aria-hidden="true"
         style={{
-          background: 'radial-gradient(ellipse at top, rgba(124,92,252,0.12) 0%, transparent 70%)',
+          background: `radial-gradient(ellipse at top, ${withAlpha(cssColor('brand'), 0.12)} 0%, transparent 70%)`,
         }}
       />
 
@@ -825,10 +826,10 @@ function LoginPageContent() {
           <header className="flex flex-col items-center gap-4">
             <Link
               href="/"
-              className="flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded-lg"
+              className="flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 rounded-lg"
               aria-label="SafePune home"
             >
-              <div className="w-10 h-10 rounded-2xl bg-violet-600 flex items-center justify-center shadow-lg shadow-violet-500/30">
+              <div className="w-10 h-10 rounded-2xl bg-accent-600 flex items-center justify-center shadow-lg shadow-accent-500/30">
                 <svg
                   viewBox="0 0 24 24" fill="none" stroke="white"
                   strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
@@ -838,23 +839,23 @@ function LoginPageContent() {
                   <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                 </svg>
               </div>
-              <span className="text-xl font-bold font-display tracking-tight text-white">
-                Safe<span className="text-violet-400">Pune</span>
+              <span className="text-xl font-bold font-display tracking-tight text-ink">
+                Safe<span className="text-accent-400">Pune</span>
               </span>
             </Link>
 
             {/* Step heading — updated via aria-live so screen readers announce changes */}
             <div aria-live="polite" aria-atomic="true" className="text-center">
-              <h1 className="text-2xl font-bold tracking-tight text-white">
+              <h1 className="text-2xl font-bold tracking-tight text-ink">
                 {step === 'phone' ? 'Welcome back' : 'Enter your OTP'}
               </h1>
-              <p className="mt-1.5 text-sm text-gray-500 leading-relaxed">
+              <p className="mt-1.5 text-sm text-ink-500 leading-relaxed">
                 {step === 'phone'
                   ? (channel === 'phone' ? 'Sign in with your Indian mobile number' : 'Sign in with your email address')
                   : (
                     <>
                       We sent a 6-digit code to{' '}
-                      <span className="text-gray-300 font-mono break-all">{target.value}</span>
+                      <span className="text-ink-300 font-mono break-all">{target.value}</span>
                     </>
                   )}
               </p>
@@ -872,7 +873,7 @@ function LoginPageContent() {
             {step === 'phone' ? (
               <>
                 {/* Phone / Email tabs */}
-                <div role="tablist" aria-label="Sign in with" className="grid grid-cols-2 gap-1 rounded-xl bg-white/[0.04] p-1">
+                <div role="tablist" aria-label="Sign in with" className="grid grid-cols-2 gap-1 rounded-xl bg-overlay/[0.04] p-1">
                   {(['phone', 'email'] as const).map((c) => (
                     <button
                       key={c}
@@ -884,8 +885,8 @@ function LoginPageContent() {
                       onClick={() => { setChannel(c); setGlobalError(''); }}
                       className={[
                         'h-9 rounded-lg text-sm font-medium transition-colors',
-                        'focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500',
-                        channel === c ? 'bg-violet-600 text-white' : 'text-gray-400 hover:text-gray-200',
+                        'focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500',
+                        channel === c ? 'bg-accent-600 text-on-accent' : 'text-ink-400 hover:text-ink-200',
                       ].join(' ')}
                     >
                       {c === 'phone' ? 'Phone' : 'Email'}
@@ -903,9 +904,9 @@ function LoginPageContent() {
                   <>
                     {/* Divider */}
                     <div className="flex items-center gap-3" aria-hidden="true">
-                      <div className="flex-1 h-px bg-white/[0.06]" />
-                      <span className="text-xs text-gray-600 font-medium">or</span>
-                      <div className="flex-1 h-px bg-white/[0.06]" />
+                      <div className="flex-1 h-px bg-overlay/[0.06]" />
+                      <span className="text-xs text-ink-600 font-medium">or</span>
+                      <div className="flex-1 h-px bg-overlay/[0.06]" />
                     </div>
 
                     {/* Google */}
@@ -938,20 +939,20 @@ function LoginPageContent() {
             aria-valuemax={2}
             aria-label={`Step ${step === 'phone' ? 1 : 2} of 2`}
           >
-            <div className={`h-1 rounded-full transition-all duration-300 ${step === 'phone' ? 'w-6 bg-violet-500' : 'w-2 bg-gray-700'}`} />
-            <div className={`h-1 rounded-full transition-all duration-300 ${step === 'otp'   ? 'w-6 bg-violet-500' : 'w-2 bg-gray-700'}`} />
+            <div className={`h-1 rounded-full transition-all duration-300 ${step === 'phone' ? 'w-6 bg-accent-500' : 'w-2 bg-dot'}`} />
+            <div className={`h-1 rounded-full transition-all duration-300 ${step === 'otp'   ? 'w-6 bg-accent-500' : 'w-2 bg-dot'}`} />
           </div>
 
           {/* ── Footer links ───────────────────────────────────────────── */}
           <footer className="text-center">
-            <p className="text-xs text-gray-600 leading-relaxed">
+            <p className="text-xs text-ink-600 leading-relaxed">
               By continuing you agree to our{' '}
-              <Link href="/terms" className="text-gray-500 hover:text-gray-300 underline underline-offset-2 transition-colors">
+              <Link href="/terms" className="text-ink-500 hover:text-ink-300 underline underline-offset-2 transition-colors">
                 Terms
               </Link>
               . Your details are used only to run SafePune. If you raise an SOS, your location is shared
               with your emergency contacts. See our{' '}
-              <Link href="/privacy" className="text-gray-500 hover:text-gray-300 underline underline-offset-2 transition-colors">
+              <Link href="/privacy" className="text-ink-500 hover:text-ink-300 underline underline-offset-2 transition-colors">
                 Privacy page
               </Link>
               .

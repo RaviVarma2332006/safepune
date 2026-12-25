@@ -20,23 +20,24 @@ import { useState, useEffect, useRef, FormEvent } from "react";
 
 import HeaderMenu from "@/components/nav/HeaderMenu";
 import RecentReports from "@/components/reports/RecentReports";
+import ThemeToggle, { ThemeMenu } from "@/components/ui/ThemeToggle";
 import { useAuthStore, type AuthUser } from "@/stores/auth-store";
+import { cssColor, fillColor, withAlpha } from "@/lib/theme";
 
 // ─── Design tokens (mirrors tailwind.config.js extensions) ───────────────────
 const TOKEN = {
-  violet:      "#7C5CFC",
-  violetLight: "#A68DFE",
-  violetDim:   "#3D2E80",
-  teal:        "#0FC4A7",
-  amber:       "#F5A623",
-  red:         "#E8404A",
-  navyDeep:    "#060C1F",
-  navy:        "#0B1327",
-  navyCard:    "#111A30",
-  navyBorder:  "#1E2D4D",
-  textPrimary: "#E8EDF8",
-  textSecondary:"#7A8BB0",
-  textMuted:   "#3D4E6E",
+  violet:        cssColor("brand"),
+  violetLight:   cssColor("brand-soft"),
+  teal:          cssColor("site-teal"),
+  amber:         cssColor("site-amber"),
+  red:           cssColor("site-red"),
+  navyDeep:      cssColor("site-base"),
+  navy:          cssColor("site-panel"),
+  navyCard:      cssColor("site-card"),
+  navyBorder:    cssColor("site-line"),
+  textPrimary:   cssColor("site-fg"),
+  textSecondary: cssColor("site-muted"),
+  textMuted:     cssColor("site-faint"),
 };
 
 // ─── Pulse ring animation (CSS injected once) ─────────────────────────────────
@@ -68,14 +69,14 @@ const GLOBAL_STYLES = `
   /* City grid background pattern */
   .city-grid {
     background-image:
-      linear-gradient(rgba(124, 92, 252, 0.04) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(124, 92, 252, 0.04) 1px, transparent 1px);
+      linear-gradient(rgb(var(--brand) / 0.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(var(--brand) / 0.04) 1px, transparent 1px);
     background-size: 48px 48px;
   }
 
   /* Radial glow behind hero */
   .hero-glow {
-    background: radial-gradient(ellipse 80% 60% at 50% 0%, rgba(124,92,252,0.18) 0%, transparent 70%);
+    background: radial-gradient(ellipse 80% 60% at 50% 0%, rgb(var(--brand) / 0.18) 0%, transparent 70%);
   }
 
   /* Score pulse ring */
@@ -108,7 +109,7 @@ const GLOBAL_STYLES = `
 
   /* Hero text gradient */
   .gradient-text {
-    background: linear-gradient(135deg, #A68DFE 0%, #7C5CFC 40%, #0FC4A7 100%);
+    background: linear-gradient(135deg, var(--violet-light) 0%, var(--violet) 40%, var(--teal) 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
@@ -123,8 +124,8 @@ const GLOBAL_STYLES = `
       0deg,
       transparent,
       transparent 2px,
-      rgba(0,0,0,0.03) 2px,
-      rgba(0,0,0,0.03) 4px
+      rgb(var(--shade) / 0.03) 2px,
+      rgb(var(--shade) / 0.03) 4px
     );
     pointer-events: none;
   }
@@ -133,11 +134,11 @@ const GLOBAL_STYLES = `
   .btn-primary {
     background: var(--violet);
     transition: all 0.2s ease;
-    box-shadow: 0 0 0 0 rgba(124,92,252,0.4);
+    box-shadow: 0 0 0 0 rgb(var(--brand) / 0.4);
   }
   .btn-primary:hover {
     background: var(--violet-light);
-    box-shadow: 0 0 0 8px rgba(124,92,252,0.12), 0 4px 24px rgba(124,92,252,0.3);
+    box-shadow: 0 0 0 8px rgb(var(--brand) / 0.12), 0 4px 24px rgb(var(--brand) / 0.3);
     transform: translateY(-1px);
   }
 
@@ -148,7 +149,7 @@ const GLOBAL_STYLES = `
   .btn-ghost:hover {
     border-color: var(--violet);
     color: var(--violet-light);
-    background: rgba(124,92,252,0.06);
+    background: rgb(var(--brand) / 0.06);
   }
 
   /* Card hover */
@@ -157,13 +158,13 @@ const GLOBAL_STYLES = `
     border: 1px solid var(--navy-border);
   }
   .feature-card:hover {
-    border-color: rgba(124,92,252,0.4);
+    border-color: rgb(var(--brand) / 0.4);
     transform: translateY(-3px);
-    box-shadow: 0 12px 40px rgba(0,0,0,0.3), 0 0 0 1px rgba(124,92,252,0.15);
+    box-shadow: var(--card-hover-shadow), 0 0 0 1px rgb(var(--brand) / 0.15);
   }
 
   /* Safety score ring */
-  .score-ring-track { fill: none; stroke: rgba(124,92,252,0.12); }
+  .score-ring-track { fill: none; stroke: rgb(var(--brand) / 0.12); }
   .score-ring-fill  { fill: none; stroke-linecap: round; transition: stroke-dashoffset 1.2s cubic-bezier(0.4,0,0.2,1); }
 
   /* Mono font for code-like elements */
@@ -173,8 +174,8 @@ const GLOBAL_STYLES = `
   .nav-blur {
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
-    background: rgba(6, 12, 31, 0.85);
-    border-bottom: 1px solid rgba(30,45,77,0.6);
+    background: rgb(var(--site-base) / 0.85);
+    border-bottom: 1px solid rgb(var(--site-line) / 0.6);
   }
 
   /* Alert dot blink */
@@ -187,7 +188,7 @@ const GLOBAL_STYLES = `
     100% { background-position: 400px 0; }
   }
   .shimmer {
-    background: linear-gradient(90deg, transparent 25%, rgba(124,92,252,0.06) 50%, transparent 75%);
+    background: linear-gradient(90deg, transparent 25%, rgb(var(--brand) / 0.06) 50%, transparent 75%);
     background-size: 400px 100%;
     animation: shimmer 2s ease infinite;
   }
@@ -285,7 +286,7 @@ const FEATURES: Array<{ icon: keyof typeof Icon; color: string; colorDim: string
   {
     icon: "Map",
     color: TOKEN.violet,
-    colorDim: "rgba(124,92,252,0.12)",
+    colorDim: "rgb(var(--brand) / 0.12)",
     title: "Safety Scores",
     desc: "A 0–100 safety rating for any point in Pune, computed from 10 safety factors and adjusted for the time of day.",
     stat: "10 safety factors",
@@ -294,7 +295,7 @@ const FEATURES: Array<{ icon: keyof typeof Icon; color: string; colorDim: string
   {
     icon: "Alert",
     color: TOKEN.red,
-    colorDim: "rgba(232,64,74,0.12)",
+    colorDim: "rgb(var(--site-red) / 0.12)",
     title: "SOS Alert",
     desc: "Text up to 5 trusted contacts a map link to where you are and the nearest police station. SMS is simulated in this demo.",
     stat: "Up to 5 contacts",
@@ -303,7 +304,7 @@ const FEATURES: Array<{ icon: keyof typeof Icon; color: string; colorDim: string
   {
     icon: "Route",
     color: TOKEN.teal,
-    colorDim: "rgba(15,196,167,0.12)",
+    colorDim: "rgb(var(--site-teal) / 0.12)",
     title: "Safe Route Planner",
     desc: "Get up to 3 routes ranked by safety score, not just distance. Every stretch is scored on the same 10 factors.",
     stat: "Up to 3 routes",
@@ -312,7 +313,7 @@ const FEATURES: Array<{ icon: keyof typeof Icon; color: string; colorDim: string
   {
     icon: "Search",
     color: TOKEN.amber,
-    colorDim: "rgba(245,166,35,0.12)",
+    colorDim: "rgb(var(--site-amber) / 0.12)",
     title: "Place Search",
     desc: "Find an area, street or landmark in Pune and see its safety score before you set out.",
     stat: "OpenStreetMap search",
@@ -321,7 +322,7 @@ const FEATURES: Array<{ icon: keyof typeof Icon; color: string; colorDim: string
   {
     icon: "Globe",
     color: TOKEN.violet,
-    colorDim: "rgba(124,92,252,0.12)",
+    colorDim: "rgb(var(--brand) / 0.12)",
     title: "Crime Heatmap",
     desc: "See where incidents cluster across Pune and filter by type. This demo uses synthetic sample data.",
     stat: "Sample data",
@@ -330,7 +331,7 @@ const FEATURES: Array<{ icon: keyof typeof Icon; color: string; colorDim: string
   {
     icon: "Lock",
     color: TOKEN.teal,
-    colorDim: "rgba(15,196,167,0.12)",
+    colorDim: "rgb(var(--site-teal) / 0.12)",
     title: "Community Reporting",
     desc: "Log in to report harassment or other incidents. Your name is never shown with a report.",
     stat: "Name kept private",
@@ -390,7 +391,7 @@ function AccountMenu({ user }: { user: AuthUser }) {
   return (
     <HeaderMenu
       label={`Account menu for ${name}`}
-      buttonClassName="flex items-center gap-2 h-9 rounded-full lg:pr-3 lg:border lg:border-[#1E2D4D] lg:hover:border-[#7C5CFC] transition-colors"
+      buttonClassName="flex items-center gap-2 h-9 rounded-full lg:pr-3 lg:border lg:border-site-line lg:hover:border-brand transition-colors"
       header={
         <>
           <div className="text-sm font-semibold truncate" style={{ color: TOKEN.textPrimary }}>{name}</div>
@@ -407,8 +408,9 @@ function AccountMenu({ user }: { user: AuthUser }) {
         { label: "Report an incident", href: "/report" },
         { label: "Log out",            onSelect: () => void logout(false, "/") },
       ]}
+      footer={<ThemeToggle variant="menu" />}
     >
-      <span className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold text-white flex-shrink-0" style={{ background: TOKEN.violet }}>
+      <span className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold text-on-accent flex-shrink-0" style={{ background: TOKEN.violet }}>
         {initials}
       </span>
       <span className="hidden lg:block max-w-[96px] truncate text-sm font-semibold" style={{ color: TOKEN.textPrimary }}>{first}</span>
@@ -439,7 +441,7 @@ function Nav({ onCTAClick }: { onCTAClick: () => void }) {
             className="w-8 h-8 rounded-lg flex items-center justify-center"
             style={{ background: TOKEN.violet }}
           >
-            <div className="w-4 h-4 text-white">
+            <div className="w-4 h-4 text-on-accent">
               <Icon.Shield />
             </div>
           </div>
@@ -447,7 +449,7 @@ function Nav({ onCTAClick }: { onCTAClick: () => void }) {
             Safe<span style={{ color: TOKEN.violet }}>Pune</span>
           </span>
           {/* Demo indicator: the crime data is sample data */}
-          <div className="flex items-center gap-1.5 px-1.5 sm:px-2 py-0.5 rounded-full" style={{ background: "rgba(15,196,167,0.1)", border: "1px solid rgba(15,196,167,0.2)" }}>
+          <div className="flex items-center gap-1.5 px-1.5 sm:px-2 py-0.5 rounded-full" style={{ background: "rgb(var(--site-teal) / 0.1)", border: "1px solid rgb(var(--site-teal) / 0.2)" }}>
             <div className="hidden min-[380px]:block w-1.5 h-1.5 rounded-full alert-dot" style={{ background: TOKEN.teal }} />
             <span className="mono text-xs" style={{ color: TOKEN.teal }}>DEMO</span>
           </div>
@@ -456,7 +458,7 @@ function Nav({ onCTAClick }: { onCTAClick: () => void }) {
         {/* Desktop nav links */}
         <div className="hidden md:flex items-center gap-6 text-sm" style={{ color: TOKEN.textSecondary }}>
           {NAV_LINKS.map(({ label, href }) => (
-            <a key={href} href={href} className="hover:text-white transition-colors duration-200">
+            <a key={href} href={href} className="hover:text-ink transition-colors duration-200">
               {label}
             </a>
           ))}
@@ -468,13 +470,14 @@ function Nav({ onCTAClick }: { onCTAClick: () => void }) {
             <div className="h-9 w-36 md:w-56 rounded-lg" style={{ background: TOKEN.navyCard }} aria-hidden="true" data-testid="auth-placeholder" />
           ) : user ? (
             <>
-              <a href="/dashboard" className="hidden sm:block text-sm px-5 py-2 rounded-lg font-semibold text-white btn-primary">
+              <a href="/dashboard" className="hidden sm:block text-sm px-5 py-2 rounded-lg font-semibold text-on-accent btn-primary">
                 Open map
               </a>
               <AccountMenu user={user} />
             </>
           ) : (
             <>
+              <div className="hidden md:block" data-theme-ui><ThemeMenu /></div>
               <a
                 href="/login"
                 className="hidden md:block text-sm px-4 py-2 rounded-lg btn-ghost"
@@ -484,15 +487,16 @@ function Nav({ onCTAClick }: { onCTAClick: () => void }) {
               </a>
               <button
                 onClick={onCTAClick}
-                className="text-sm px-3 sm:px-5 py-2 rounded-lg font-semibold text-white btn-primary whitespace-nowrap"
+                className="text-sm px-3 sm:px-5 py-2 rounded-lg font-semibold text-on-accent btn-primary whitespace-nowrap"
               >
                 Get started
               </button>
               <div className="md:hidden">
                 <HeaderMenu
                   label="Menu"
-                  buttonClassName="w-9 h-9 rounded-lg flex items-center justify-center border border-[#1E2D4D] text-[#7A8BB0]"
+                  buttonClassName="w-9 h-9 rounded-lg flex items-center justify-center border border-site-line text-site-muted"
                   items={[{ label: "Sign in", href: "/login" }, ...NAV_LINKS]}
+                  footer={<ThemeToggle variant="menu" />}
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-5 h-5" aria-hidden="true">
                     <path d="M4 7h16M4 12h16M4 17h16"/>
@@ -518,7 +522,7 @@ function ScoreRing({ score, size = 120, strokeWidth = 6 }: { score: number; size
       {/* Glow pulse behind ring */}
       <div
         className="absolute inset-0 rounded-full pulse-ring"
-        style={{ background: `radial-gradient(circle, ${color}22 0%, transparent 70%)` }}
+        style={{ background: `radial-gradient(circle, ${withAlpha(color, 0.133)} 0%, transparent 70%)` }}
       />
       <svg width={size} height={size} className="rotate-[-90deg]">
         <circle
@@ -530,7 +534,7 @@ function ScoreRing({ score, size = 120, strokeWidth = 6 }: { score: number; size
           className="score-ring-fill"
           cx={size / 2} cy={size / 2} r={radius}
           strokeWidth={strokeWidth}
-          stroke={color}
+          stroke={fillColor(color)}
           strokeDasharray={circumference}
           strokeDashoffset={offset}
         />
@@ -567,17 +571,17 @@ function MiniMap() {
         {/* City blocks */}
         {[[10,10,60,40],[90,10,60,40],[170,10,60,40],[250,10,60,40],[330,10,60,40],
           [10,70,60,40],[90,70,60,40],[170,70,60,40],[250,70,60,40],[330,70,60,40]].map(([x,y,w,h],i) => (
-          <rect key={i} x={x} y={y} width={w} height={h} fill="rgba(30,45,77,0.5)" rx="3"/>
+          <rect key={i} x={x} y={y} width={w} height={h} fill="rgb(var(--site-line) / 0.5)" rx="3"/>
         ))}
       </svg>
 
       {/* Heatmap blobs */}
       <div className="absolute inset-0">
-        <div className="absolute rounded-full" style={{ width:120, height:90, left:'8%', top:'20%', background:'rgba(232,64,74,0.25)', filter:'blur(24px)' }}/>
-        <div className="absolute rounded-full" style={{ width:90,  height:70, left:'55%', top:'45%', background:'rgba(245,166,35,0.2)', filter:'blur(20px)' }}/>
-        <div className="absolute rounded-full" style={{ width:80,  height:60, left:'62%', top:'12%', background:'rgba(15,196,167,0.18)', filter:'blur(16px)' }}/>
-        <div className="absolute rounded-full" style={{ width:100, height:80, left:'30%', top:'60%', background:'rgba(245,166,35,0.15)', filter:'blur(20px)' }}/>
-        <div className="absolute rounded-full" style={{ width:70,  height:55, left:'72%', top:'65%', background:'rgba(15,196,167,0.2)', filter:'blur(14px)' }}/>
+        <div className="absolute rounded-full" style={{ width:120, height:90, left:'8%', top:'20%', background:'rgb(var(--site-red) / 0.25)', filter:'blur(24px)' }}/>
+        <div className="absolute rounded-full" style={{ width:90,  height:70, left:'55%', top:'45%', background:'rgb(var(--site-amber) / 0.2)', filter:'blur(20px)' }}/>
+        <div className="absolute rounded-full" style={{ width:80,  height:60, left:'62%', top:'12%', background:'rgb(var(--site-teal) / 0.18)', filter:'blur(16px)' }}/>
+        <div className="absolute rounded-full" style={{ width:100, height:80, left:'30%', top:'60%', background:'rgb(var(--site-amber) / 0.15)', filter:'blur(20px)' }}/>
+        <div className="absolute rounded-full" style={{ width:70,  height:55, left:'72%', top:'65%', background:'rgb(var(--site-teal) / 0.2)', filter:'blur(14px)' }}/>
       </div>
 
       {/* Score markers */}
@@ -592,7 +596,7 @@ function MiniMap() {
           <div key={m.label} className="absolute flex flex-col items-center gap-1" style={{ left: m.left, top: m.top, transform: "translate(-50%,-50%)" }}>
             <div
               className="w-11 h-11 rounded-full flex items-center justify-center text-sm font-bold shadow-lg"
-              style={{ background: `${color}22`, border: `2px solid ${color}`, color }}
+              style={{ background: withAlpha(color, 0.133), border: `2px solid ${fillColor(color)}`, color }}
             >
               {m.score}
             </div>
@@ -609,11 +613,11 @@ function MiniMap() {
       {/* Legend */}
       <div
         className="absolute bottom-3 right-3 p-3 rounded-xl text-xs"
-        style={{ background: "rgba(11,19,39,0.9)", border: `1px solid ${TOKEN.navyBorder}` }}
+        style={{ background: "rgb(var(--site-panel) / 0.9)", border: `1px solid ${TOKEN.navyBorder}` }}
       >
-        {[["#E8404A","High risk"],["#F5A623","Moderate"],["#0FC4A7","Safe"]].map(([c,l]) => (
+        {[[TOKEN.red,"High risk"],[TOKEN.amber,"Moderate"],[TOKEN.teal,"Safe"]].map(([c,l]) => (
           <div key={l} className="flex items-center gap-2 mb-1 last:mb-0">
-            <div className="w-2.5 h-2.5 rounded-sm opacity-80" style={{ background: c }}/>
+            <div className="w-2.5 h-2.5 rounded-sm opacity-80" style={{ background: fillColor(c) }}/>
             <span style={{ color: TOKEN.textSecondary }}>{l}</span>
           </div>
         ))}
@@ -626,7 +630,7 @@ function MiniMap() {
       <div className="absolute inset-0 flex items-center justify-center">
         <a
           href="/dashboard"
-          className="flex items-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm text-white btn-primary"
+          className="flex items-center gap-2 px-5 py-3 rounded-xl font-semibold text-sm text-on-accent btn-primary"
         >
           <div className="w-4 h-4"><Icon.Map /></div>
           Open map
@@ -698,10 +702,10 @@ function WardScoreBar({ name, score, color }: { name: string; score: number; col
   return (
     <div ref={ref} className="flex items-center gap-3">
       <div className="text-sm w-28 flex-shrink-0" style={{ color: TOKEN.textSecondary }}>{name}</div>
-      <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: "rgba(30,45,77,0.6)" }}>
+      <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: "rgb(var(--site-line) / 0.6)" }}>
         <div
           className="h-full rounded-full"
-          style={{ width: `${width}%`, background: color, transition: "width 1s cubic-bezier(0.4,0,0.2,1)" }}
+          style={{ width: `${width}%`, background: fillColor(color), transition: "width 1s cubic-bezier(0.4,0,0.2,1)" }}
         />
       </div>
       <div className="mono text-sm w-8 text-right font-medium" style={{ color }}>{score}</div>
@@ -749,8 +753,8 @@ export default function HomePage() {
           <div
             className="fade-slide flex items-center gap-2 px-4 py-1.5 rounded-full mb-8 text-sm font-medium"
             style={{
-              background: "rgba(124,92,252,0.1)",
-              border: `1px solid rgba(124,92,252,0.25)`,
+              background: "rgb(var(--brand) / 0.1)",
+              border: `1px solid rgb(var(--brand) / 0.25)`,
               color: TOKEN.violetLight,
             }}
           >
@@ -786,11 +790,11 @@ export default function HomePage() {
               style={{
                 background: TOKEN.navyCard,
                 border: `1px solid ${TOKEN.navyBorder}`,
-                boxShadow: "0 0 0 0 rgba(124,92,252,0)",
+                boxShadow: "0 0 0 0 rgb(var(--brand) / 0)",
                 transition: "box-shadow 0.2s ease",
               }}
-              onFocus={e => e.currentTarget.style.boxShadow = "0 0 0 3px rgba(124,92,252,0.2)"}
-              onBlur={e => e.currentTarget.style.boxShadow = "0 0 0 0 rgba(124,92,252,0)"}
+              onFocus={e => e.currentTarget.style.boxShadow = "0 0 0 3px rgb(var(--brand) / 0.2)"}
+              onBlur={e => e.currentTarget.style.boxShadow = "0 0 0 0 rgb(var(--brand) / 0)"}
             >
               <div className="w-5 h-5 flex-shrink-0" style={{ color: TOKEN.textMuted }}>
                 <Icon.Search />
@@ -805,7 +809,7 @@ export default function HomePage() {
               />
               <button
                 type="submit"
-                className="flex-shrink-0 px-4 py-2 rounded-xl text-sm font-semibold text-white btn-primary"
+                className="flex-shrink-0 px-4 py-2 rounded-xl text-sm font-semibold text-on-accent btn-primary"
                 style={{ background: TOKEN.violet }}
               >
                 Check score
@@ -902,7 +906,7 @@ export default function HomePage() {
                     ["0–30",   "High risk", TOKEN.red],
                   ].map(([range, label, color]) => (
                     <div key={range} className="flex items-center gap-1.5">
-                      <div className="w-2 h-2 rounded-full" style={{ background: color }}/>
+                      <div className="w-2 h-2 rounded-full" style={{ background: fillColor(color) }}/>
                       <span className="mono text-xs" style={{ color: TOKEN.textSecondary }}>{range}</span>
                     </div>
                   ))}
@@ -919,7 +923,7 @@ export default function HomePage() {
                     <div className="text-lg font-bold mb-1" style={{ color: TOKEN.textPrimary }}>Kothrud</div>
                     <div
                       className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold"
-                      style={{ background: `${TOKEN.teal}18`, color: TOKEN.teal }}
+                      style={{ background: withAlpha(TOKEN.teal, 0.094), color: TOKEN.teal }}
                     >
                       <div className="w-1.5 h-1.5 rounded-full" style={{ background: TOKEN.teal }}/>
                       Safe
@@ -970,7 +974,7 @@ export default function HomePage() {
                   {/* Stat chip */}
                   <div
                     className="inline-block px-2.5 py-0.5 rounded-md mono text-xs font-medium mb-3"
-                    style={{ background: `${f.color}15`, color: f.color }}
+                    style={{ background: withAlpha(f.color, 0.082), color: f.color }}
                   >
                     {f.stat}
                   </div>
@@ -992,18 +996,18 @@ export default function HomePage() {
           <div className="max-w-4xl mx-auto">
             <div
               className="relative rounded-3xl p-10 md:p-14 overflow-hidden"
-              style={{ background: "linear-gradient(135deg, rgba(232,64,74,0.12) 0%, rgba(124,92,252,0.08) 100%)", border: `1px solid rgba(232,64,74,0.2)` }}
+              style={{ background: "linear-gradient(135deg, rgb(var(--site-red) / 0.12) 0%, rgb(var(--brand) / 0.08) 100%)", border: `1px solid rgb(var(--site-red) / 0.2)` }}
             >
               {/* Background glow */}
-              <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 rounded-full" style={{ background: "rgba(232,64,74,0.08)", filter: "blur(40px)", pointerEvents: "none" }}/>
+              <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1/2 w-64 h-64 rounded-full" style={{ background: "rgb(var(--site-red) / 0.08)", filter: "blur(40px)", pointerEvents: "none" }}/>
 
               <div className="relative flex flex-col md:flex-row items-center gap-8">
                 {/* SOS ring visual */}
                 <div className="relative flex-shrink-0">
-                  <div className="absolute inset-0 rounded-full" style={{ background: "rgba(232,64,74,0.1)", animation: "pulse-ring 2s ease infinite" }}/>
+                  <div className="absolute inset-0 rounded-full" style={{ background: "rgb(var(--site-red) / 0.1)", animation: "pulse-ring 2s ease infinite" }}/>
                   <div
-                    className="w-24 h-24 rounded-full flex items-center justify-center text-white font-black text-2xl relative z-10"
-                    style={{ background: TOKEN.red, boxShadow: `0 0 40px rgba(232,64,74,0.4)` }}
+                    className="w-24 h-24 rounded-full flex items-center justify-center text-on-accent font-black text-2xl relative z-10"
+                    style={{ background: TOKEN.red, boxShadow: `0 0 40px rgb(var(--site-red) / 0.4)` }}
                   >
                     SOS
                   </div>
@@ -1022,10 +1026,10 @@ export default function HomePage() {
                   <div className="flex flex-wrap gap-3 justify-center md:justify-start">
                     <a
                       href="/profile#contacts"
-                      className="flex items-center gap-2 px-6 py-3 rounded-xl font-bold text-white"
-                      style={{ background: TOKEN.red, boxShadow: "0 4px 24px rgba(232,64,74,0.3)", transition: "all 0.2s ease" }}
-                      onMouseEnter={e => { e.currentTarget.style.transform="translateY(-2px)"; e.currentTarget.style.boxShadow="0 8px 32px rgba(232,64,74,0.4)"; }}
-                      onMouseLeave={e => { e.currentTarget.style.transform=""; e.currentTarget.style.boxShadow="0 4px 24px rgba(232,64,74,0.3)"; }}
+                      className="flex items-center gap-2 px-6 py-3 rounded-xl font-bold text-on-accent"
+                      style={{ background: TOKEN.red, boxShadow: "0 4px 24px rgb(var(--site-red) / 0.3)", transition: "all 0.2s ease" }}
+                      onMouseEnter={e => { e.currentTarget.style.transform="translateY(-2px)"; e.currentTarget.style.boxShadow="0 8px 32px rgb(var(--site-red) / 0.4)"; }}
+                      onMouseLeave={e => { e.currentTarget.style.transform=""; e.currentTarget.style.boxShadow="0 4px 24px rgb(var(--site-red) / 0.3)"; }}
                     >
                       <div className="w-4 h-4"><Icon.Phone /></div>
                       Set up SOS contacts
@@ -1083,7 +1087,7 @@ export default function HomePage() {
           <div className="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: TOKEN.violet }}>
-                <div className="w-4 h-4 text-white"><Icon.Shield /></div>
+                <div className="w-4 h-4 text-on-accent"><Icon.Shield /></div>
               </div>
               <span className="font-bold">Safe<span style={{ color: TOKEN.violet }}>Pune</span></span>
             </div>
@@ -1091,8 +1095,8 @@ export default function HomePage() {
               Built for the women of Pune. Demo version: the crime data is synthetic.
             </p>
             <div className="flex gap-4 text-sm" style={{ color: TOKEN.textSecondary }}>
-              <a href="/privacy" className="hover:text-white transition-colors">Privacy</a>
-              <a href="/terms"   className="hover:text-white transition-colors">Terms</a>
+              <a href="/privacy" className="hover:text-ink transition-colors">Privacy</a>
+              <a href="/terms"   className="hover:text-ink transition-colors">Terms</a>
             </div>
           </div>
         </footer>

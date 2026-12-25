@@ -34,6 +34,8 @@ import {
   type EmergencyContact,
   type Relationship,
 } from '@/lib/users-api';
+import { cssColor } from '@/lib/theme';
+import ThemeToggle from '@/components/ui/ThemeToggle';
 import { useAuthStore, type PreferredLanguage, type UserRole } from '@/stores/auth-store';
 import { useQueryClient } from '@tanstack/react-query';
 
@@ -52,20 +54,20 @@ const ROLE_LABELS: Record<UserRole, string> = {
   super_admin: 'Super admin',
 };
 
-const fieldClass = `w-full h-11 rounded-xl bg-[#161B25] border border-white/10
-  px-4 text-sm text-gray-100 placeholder:text-gray-600 outline-none
-  focus:border-violet-500/60 focus:ring-1 focus:ring-violet-500/30 transition-all`;
+const fieldClass = `w-full h-11 rounded-xl bg-surface border border-line/10
+  px-4 text-sm text-ink-100 placeholder:text-ink-600 outline-none
+  focus:border-accent-500/60 focus:ring-1 focus:ring-accent-500/30 transition-all`;
 
-const labelClass = 'block text-xs font-medium text-gray-500 uppercase tracking-widest mb-2';
+const labelClass = 'block text-xs font-medium text-ink-500 uppercase tracking-widest mb-2';
 
 function FieldError({ msg }: { msg?: string }) {
-  return msg ? <p className="text-xs text-red-400 mt-1.5" role="alert">{msg}</p> : null;
+  return msg ? <p className="text-xs text-danger-400 mt-1.5" role="alert">{msg}</p> : null;
 }
 
 function Card({ children, id, title }: { children: React.ReactNode; id?: string; title: string }) {
   return (
-    <section id={id} className="rounded-2xl bg-white/[0.03] border border-white/[0.06] p-4 scroll-mt-4" aria-labelledby={`${id ?? title}-h`}>
-      <h2 id={`${id ?? title}-h`} className="text-sm font-semibold text-white mb-3">{title}</h2>
+    <section id={id} className="rounded-2xl bg-overlay/[0.03] border border-line/[0.06] p-4 scroll-mt-4" aria-labelledby={`${id ?? title}-h`}>
+      <h2 id={`${id ?? title}-h`} className="text-sm font-semibold text-ink mb-3">{title}</h2>
       {children}
     </section>
   );
@@ -74,6 +76,17 @@ function Card({ children, id, title }: { children: React.ReactNode; id?: string;
 function formatPhone(p: string): string {
   const m = /^\+91(\d{5})(\d{5})$/.exec(p);
   return m ? `+91 ${m[1]} ${m[2]}` : p;
+}
+
+function AppearanceSection() {
+  return (
+    <div data-theme-ui>
+      <Card title="Appearance">
+        <ThemeToggle />
+        <p className="text-xs text-ink-500 mt-3">System follows your device&rsquo;s light or dark setting. Saved on this device.</p>
+      </Card>
+    </div>
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -127,23 +140,23 @@ function ProfileForm() {
         <label htmlFor="language" className={labelClass}>Preferred language</label>
         <select id="language" value={lang}
           onChange={(e) => { setLang(e.target.value as PreferredLanguage); setState('idle'); }}
-          className={`${fieldClass} [color-scheme:dark]`}>
+          className={fieldClass}>
           {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
         </select>
         <FieldError msg={fields.preferred_language} />
       </div>
       {state === 'error' && error && Object.keys(fields).length === 0 && (
-        <p className="text-xs text-red-400" role="alert">{error}</p>
+        <p className="text-xs text-danger-400" role="alert">{error}</p>
       )}
       <div className="flex items-center gap-3">
         <button type="submit" disabled={!dirty || state === 'saving'}
-          className="h-10 px-5 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:bg-white/[0.05]
-            disabled:text-gray-600 text-white text-sm font-medium transition-colors
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+          className="h-10 px-5 rounded-xl bg-accent-600 hover:bg-accent-500 disabled:bg-overlay/[0.05]
+            disabled:text-ink-600 text-on-accent text-sm font-medium transition-colors
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500">
           {state === 'saving' ? 'Saving…' : 'Save changes'}
         </button>
         {state === 'saved' && !dirty && (
-          <span className="text-xs text-teal-400" role="status">✓ Saved</span>
+          <span className="text-xs text-ok-400" role="status">✓ Saved</span>
         )}
       </div>
     </form>
@@ -221,22 +234,22 @@ function EmailSection() {
   };
 
   const smallBtn = `h-9 px-4 rounded-xl text-xs font-medium focus:outline-none
-    focus-visible:ring-2 focus-visible:ring-violet-500 disabled:opacity-50`;
+    focus-visible:ring-2 focus-visible:ring-accent-500 disabled:opacity-50`;
 
   return (
     <div className="flex flex-col gap-3" data-testid="email-section">
       {step === 'view' && (
         <div className="flex items-center gap-3">
-          <p className="flex-1 min-w-0 text-sm text-gray-300 truncate" data-testid="profile-email">
-            {current ?? <span className="text-gray-600">No email added</span>}
+          <p className="flex-1 min-w-0 text-sm text-ink-300 truncate" data-testid="profile-email">
+            {current ?? <span className="text-ink-600">No email added</span>}
           </p>
           <button type="button" onClick={() => { setStep('address'); setNote(null); }}
-            className={`${smallBtn} bg-white/[0.05] text-gray-200 hover:bg-white/[0.08]`}>
+            className={`${smallBtn} bg-overlay/[0.05] text-ink-200 hover:bg-overlay/[0.08]`}>
             {current ? 'Change' : 'Add email'}
           </button>
           {current && user.phone && (
             <button type="button" onClick={remove} disabled={busy}
-              className={`${smallBtn} text-red-300 border border-red-500/30 hover:bg-red-500/10`}>Remove</button>
+              className={`${smallBtn} text-danger-300 border border-danger-500/30 hover:bg-danger-500/10`}>Remove</button>
           )}
         </div>
       )}
@@ -246,32 +259,32 @@ function EmailSection() {
           <input id="new-email" type="email" inputMode="email" autoComplete="email" value={email}
             maxLength={254} placeholder="name@gmail.com" onChange={(e) => setEmail(e.target.value)} className={fieldClass} />
           <div className="flex gap-2">
-            <button type="submit" disabled={busy} className={`${smallBtn} bg-violet-600 hover:bg-violet-500 text-white`}>
+            <button type="submit" disabled={busy} className={`${smallBtn} bg-accent-600 hover:bg-accent-500 text-on-accent`}>
               {busy ? 'Sending…' : 'Send code'}
             </button>
-            <button type="button" onClick={reset} className={`${smallBtn} text-gray-400 hover:text-gray-200`}>Cancel</button>
+            <button type="button" onClick={reset} className={`${smallBtn} text-ink-400 hover:text-ink-200`}>Cancel</button>
           </div>
         </form>
       )}
       {step === 'code' && (
         <form onSubmit={verify} noValidate className="flex flex-col gap-2">
-          <p className="text-xs text-gray-500">Enter the 6-digit code we sent to <span className="text-gray-300">{email}</span>.</p>
+          <p className="text-xs text-ink-500">Enter the 6-digit code we sent to <span className="text-ink-300">{email}</span>.</p>
           <label htmlFor="email-code" className="sr-only">Verification code</label>
           <input id="email-code" value={code} inputMode="numeric" autoComplete="one-time-code" maxLength={6}
             placeholder="6-digit code" onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
             className={`${fieldClass} font-mono tracking-[0.4em]`} />
           <div className="flex gap-2">
-            <button type="submit" disabled={busy || code.length !== 6} className={`${smallBtn} bg-violet-600 hover:bg-violet-500 text-white`}>
+            <button type="submit" disabled={busy || code.length !== 6} className={`${smallBtn} bg-accent-600 hover:bg-accent-500 text-on-accent`}>
               {busy ? 'Verifying…' : 'Verify and save'}
             </button>
             <button type="button" onClick={() => { setCode(''); void sendCode(); }} disabled={busy}
-              className={`${smallBtn} text-violet-300 hover:text-violet-200`}>Resend</button>
-            <button type="button" onClick={reset} className={`${smallBtn} text-gray-400 hover:text-gray-200`}>Cancel</button>
+              className={`${smallBtn} text-accent-300 hover:text-accent-200`}>Resend</button>
+            <button type="button" onClick={reset} className={`${smallBtn} text-ink-400 hover:text-ink-200`}>Cancel</button>
           </div>
         </form>
       )}
-      {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
-      {note && !error && <p className="text-xs text-teal-400" role="status">{note}</p>}
+      {error && <p className="text-xs text-danger-400" role="alert">{error}</p>}
+      {note && !error && <p className="text-xs text-ok-400" role="status">{note}</p>}
     </div>
   );
 }
@@ -320,9 +333,9 @@ function AddContactForm({ onAdded, existing }: { onAdded: () => void; existing: 
   };
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-3 mt-4 pt-4 border-t border-white/[0.06]"
+    <form onSubmit={submit} noValidate className="flex flex-col gap-3 mt-4 pt-4 border-t border-line/[0.06]"
       aria-label="Add an emergency contact">
-      <p className="text-xs font-medium text-gray-400">Add a contact</p>
+      <p className="text-xs font-medium text-ink-400">Add a contact</p>
       <div>
         <label htmlFor="contact-name" className="sr-only">Contact name</label>
         <input id="contact-name" value={name} maxLength={100} placeholder="Name" autoComplete="off"
@@ -339,16 +352,16 @@ function AddContactForm({ onAdded, existing }: { onAdded: () => void; existing: 
       <div>
         <label htmlFor="contact-rel" className="sr-only">Relationship</label>
         <select id="contact-rel" value={rel} onChange={(e) => setRel(e.target.value as Relationship | '')}
-          className={`${fieldClass} [color-scheme:dark] capitalize`}>
+          className={`${fieldClass} capitalize`}>
           <option value="">Relationship (optional)</option>
           {RELATIONSHIPS.map((r) => <option key={r} value={r} className="capitalize">{r}</option>)}
         </select>
         <FieldError msg={fields.relationship} />
       </div>
-      {error && <p className="text-xs text-red-400" role="alert">{error}</p>}
+      {error && <p className="text-xs text-danger-400" role="alert">{error}</p>}
       <button type="submit" disabled={busy}
-        className="h-10 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-60 text-white text-sm font-medium
-          focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+        className="h-10 rounded-xl bg-accent-600 hover:bg-accent-500 disabled:opacity-60 text-on-accent text-sm font-medium
+          focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500">
         {busy ? 'Adding…' : 'Add contact'}
       </button>
     </form>
@@ -366,21 +379,21 @@ function ContactRow({ c, onChanged }: { c: EmergencyContact; onChanged: () => vo
   };
 
   return (
-    <li className="py-3 border-b border-white/[0.04] last:border-0" data-testid="contact-row">
+    <li className="py-3 border-b border-line/[0.04] last:border-0" data-testid="contact-row">
       <div className="flex items-center gap-3">
-        <div className="w-9 h-9 rounded-full bg-violet-600/15 text-violet-300 text-sm font-semibold
+        <div className="w-9 h-9 rounded-full bg-accent-600/15 text-accent-300 text-sm font-semibold
           flex items-center justify-center flex-shrink-0" aria-hidden="true">
           {c.contactName.charAt(0).toUpperCase()}
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-sm text-gray-100 truncate">
+          <p className="text-sm text-ink-100 truncate">
             {c.contactName}
             {c.isPrimary && (
-              <span className="ml-2 text-[10px] font-semibold text-teal-300 bg-teal-500/10 border border-teal-500/20
+              <span className="ml-2 text-[10px] font-semibold text-ok-300 bg-ok-500/10 border border-ok-500/20
                 rounded px-1.5 py-0.5 align-middle">PRIMARY</span>
             )}
           </p>
-          <p className="text-xs text-gray-500">
+          <p className="text-xs text-ink-500">
             {formatPhone(c.contactPhone)}{c.relationship ? <span className="capitalize"> · {c.relationship}</span> : null}
           </p>
         </div>
@@ -388,30 +401,30 @@ function ContactRow({ c, onChanged }: { c: EmergencyContact; onChanged: () => vo
           <div className="flex items-center gap-2">
             {!c.isPrimary && (
               <button type="button" disabled={busy} onClick={() => run(() => setPrimaryContact(c.id))}
-                className="text-[11px] text-gray-400 hover:text-white px-2 py-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+                className="text-[11px] text-ink-400 hover:text-ink px-2 py-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500">
                 Make primary
               </button>
             )}
             <button type="button" disabled={busy} onClick={() => setConfirm(true)} aria-label={`Remove ${c.contactName}`}
-              className="text-[11px] text-red-400 hover:text-red-300 px-2 py-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500">
+              className="text-[11px] text-danger-400 hover:text-danger-300 px-2 py-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-danger-500">
               Remove
             </button>
           </div>
         ) : (
           <div className="flex items-center gap-2">
             <button type="button" disabled={busy} onClick={() => run(() => deleteContact(c.id))}
-              className="text-[11px] font-semibold text-white bg-red-600 hover:bg-red-500 px-2.5 py-1 rounded
-                focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400">
+              className="text-[11px] font-semibold text-on-accent bg-danger-600 hover:bg-danger-500 px-2.5 py-1 rounded
+                focus:outline-none focus-visible:ring-2 focus-visible:ring-danger-400">
               {busy ? 'Removing…' : 'Confirm'}
             </button>
             <button type="button" disabled={busy} onClick={() => setConfirm(false)}
-              className="text-[11px] text-gray-400 px-2 py-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+              className="text-[11px] text-ink-400 px-2 py-1 rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500">
               Cancel
             </button>
           </div>
         )}
       </div>
-      {error && <p className="text-xs text-red-400 mt-1.5 ml-12" role="alert">{error}</p>}
+      {error && <p className="text-xs text-danger-400 mt-1.5 ml-12" role="alert">{error}</p>}
     </li>
   );
 }
@@ -433,34 +446,34 @@ function ContactsSection() {
 
   return (
     <Card id="contacts" title={`Emergency contacts${data ? ` (${contacts.length}/${max})` : ''}`}>
-      <p className="text-xs text-gray-500 leading-relaxed mb-3">
+      <p className="text-xs text-ink-500 leading-relaxed mb-3">
         When you trigger SOS, these people get an SMS with a map link to where your alert was sent. They
         don’t get later location updates. In this demo, SMS is simulated. You can add up to {max}.
       </p>
 
-      {isLoading && <p className="text-xs text-gray-500 py-2">Loading contacts…</p>}
+      {isLoading && <p className="text-xs text-ink-500 py-2">Loading contacts…</p>}
       {isError && (
-        <div className="text-xs text-red-400 py-2 flex items-center gap-3" role="alert">
+        <div className="text-xs text-danger-400 py-2 flex items-center gap-3" role="alert">
           <span>Couldn’t load your contacts: {getApiErrorMessage(error)}</span>
-          <button type="button" onClick={() => refetch()} className="text-violet-300 underline">Retry</button>
+          <button type="button" onClick={() => refetch()} className="text-accent-300 underline">Retry</button>
         </div>
       )}
 
       {data && contacts.length === 0 && (
-        <p className="text-sm text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2.5">
+        <p className="text-sm text-warn-300 bg-warn-500/10 border border-warn-500/20 rounded-xl px-3 py-2.5">
           No emergency contacts yet. Add at least one so SOS can alert someone.
         </p>
       )}
 
       {contacts.length > 0 && (
-        <ul className="divide-y divide-white/[0.04]" aria-label="Your emergency contacts">
+        <ul className="divide-y divide-line/[0.04]" aria-label="Your emergency contacts">
           {contacts.map((c) => <ContactRow key={c.id} c={c} onChanged={refresh} />)}
         </ul>
       )}
 
       {data && contacts.length < max && <AddContactForm onAdded={refresh} existing={contacts} />}
       {data && contacts.length >= max && (
-        <p className="text-xs text-gray-500 mt-3">
+        <p className="text-xs text-ink-500 mt-3">
           You have the maximum of {max} contacts. Remove one to add someone else.
         </p>
       )}
@@ -481,26 +494,26 @@ export default function ProfilePage() {
   const [loggingOut, setLoggingOut] = useState(false);
   useHideMapControls();
 
-  const shell = 'pointer-events-auto absolute inset-0 bg-[#0E1117] overflow-y-auto md:px-24';
+  const shell = 'pointer-events-auto absolute inset-0 bg-canvas overflow-y-auto md:px-24';
 
   if (!isAuthenticated || !user) {
     if (isLoading || !authChecked) {
-      return <div className={`${shell} flex items-center justify-center text-sm text-gray-500`}>Loading your profile…</div>;
+      return <div className={`${shell} flex items-center justify-center text-sm text-ink-500`}>Loading your profile…</div>;
     }
     return (
       <div className={`${shell} flex flex-col items-center justify-center gap-5 p-6 text-center`}>
-        <div className="w-16 h-16 rounded-full bg-violet-600/10 border border-violet-500/20 flex items-center justify-center">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#B5A8FF" strokeWidth="2" className="w-7 h-7" aria-hidden="true">
+        <div className="w-16 h-16 rounded-full bg-accent-600/10 border border-accent-500/20 flex items-center justify-center">
+          <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('accent-pale')} strokeWidth="2" className="w-7 h-7" aria-hidden="true">
             <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/>
           </svg>
         </div>
         <div>
-          <h1 className="text-lg font-semibold text-white mb-1">Log in to manage your profile</h1>
-          <p className="text-sm text-gray-500 max-w-xs">Your name, language and the emergency contacts who get your SOS message.</p>
+          <h1 className="text-lg font-semibold text-ink mb-1">Log in to manage your profile</h1>
+          <p className="text-sm text-ink-500 max-w-xs">Your name, language and the emergency contacts who get your SOS message.</p>
         </div>
         <Link href="/login?returnTo=%2Fprofile"
-          className="px-6 py-3 rounded-2xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-medium
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500">
+          className="px-6 py-3 rounded-2xl bg-accent-600 hover:bg-accent-500 text-on-accent text-sm font-medium
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500">
           Log in
         </Link>
       </div>
@@ -509,17 +522,17 @@ export default function ProfilePage() {
 
   return (
     <div className={shell} style={{ paddingBottom: 'calc(var(--nav-h) + var(--fab-room) + 32px)' }}>
-      <header className="flex items-center gap-4 p-4 border-b border-white/[0.06]">
-        <div className="w-12 h-12 rounded-full bg-violet-600/20 text-violet-200 text-lg font-semibold
+      <header className="flex items-center gap-4 p-4 border-b border-line/[0.06]">
+        <div className="w-12 h-12 rounded-full bg-accent-600/20 text-accent-200 text-lg font-semibold
           flex items-center justify-center" aria-hidden="true">
           {user.fullName.charAt(0).toUpperCase()}
         </div>
         <div className="flex-1 min-w-0">
-          <h1 className="text-base font-semibold text-white truncate" data-testid="profile-name">{user.fullName}</h1>
-          <p className="text-xs text-gray-500 truncate">{user.phone ? formatPhone(user.phone) : user.email}</p>
+          <h1 className="text-base font-semibold text-ink truncate" data-testid="profile-name">{user.fullName}</h1>
+          <p className="text-xs text-ink-500 truncate">{user.phone ? formatPhone(user.phone) : user.email}</p>
         </div>
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-violet-300 bg-violet-600/15
-          border border-violet-500/30 rounded-full px-2.5 py-1">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-accent-300 bg-accent-600/15
+          border border-accent-500/30 rounded-full px-2.5 py-1">
           {ROLE_LABELS[user.role] ?? user.role}
         </span>
       </header>
@@ -528,12 +541,13 @@ export default function ProfilePage() {
         <Card title="Your details"><ProfileForm /></Card>
         <Card title="Email"><EmailSection /></Card>
         <ContactsSection />
+        <AppearanceSection />
         <button
           type="button"
           disabled={loggingOut}
           onClick={() => { setLoggingOut(true); void logout(); }}
-          className="h-11 rounded-xl border border-red-500/30 text-red-300 hover:bg-red-500/10 text-sm font-medium
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:opacity-60"
+          className="h-11 rounded-xl border border-danger-500/30 text-danger-300 hover:bg-danger-500/10 text-sm font-medium
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-danger-500 disabled:opacity-60"
         >
           {loggingOut ? 'Logging out…' : 'Log out'}
         </button>

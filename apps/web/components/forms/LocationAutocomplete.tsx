@@ -37,6 +37,7 @@ import {
 
 import { usePlaceSearch } from '@/hooks/usePlaceSearch';
 import { describeMapsError, type PlaceResult } from '@/lib/maps-api';
+import { cssColor } from '@/lib/theme';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — TYPES
@@ -178,7 +179,7 @@ export default function LocationAutocomplete({
       {label && (
         <label
           htmlFor={id}
-          className="block text-[10px] font-medium text-gray-600
+          className="block text-[10px] font-medium text-ink-600
             uppercase tracking-widest mb-1.5"
         >
           {label}
@@ -188,13 +189,13 @@ export default function LocationAutocomplete({
       {/* Input row */}
       <div
         className={`flex items-center gap-2 h-11 rounded-xl
-          bg-[#161B25] border transition-all px-3
+          bg-surface border transition-all px-3
           ${isOpen
-            ? 'border-violet-500/60 ring-1 ring-violet-500/30'
-            : 'border-white/10 focus-within:border-violet-500/60 focus-within:ring-1 focus-within:ring-violet-500/30'}
+            ? 'border-accent-500/60 ring-1 ring-accent-500/30'
+            : 'border-line/10 focus-within:border-accent-500/60 focus-within:ring-1 focus-within:ring-accent-500/30'}
           ${disabled ? 'opacity-50' : ''}`}
       >
-        <span className="text-gray-600 flex-shrink-0" aria-hidden="true">
+        <span className="text-ink-600 flex-shrink-0" aria-hidden="true">
           {icon ?? (
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
@@ -224,13 +225,13 @@ export default function LocationAutocomplete({
           disabled={disabled}
           autoFocus={autoFocus}
           autoComplete="off"
-          className="flex-1 bg-transparent text-sm text-gray-100
-            placeholder:text-gray-600 outline-none disabled:cursor-not-allowed"
+          className="flex-1 bg-transparent text-sm text-ink-100
+            placeholder:text-ink-600 outline-none disabled:cursor-not-allowed"
         />
 
         {/* Loading spinner */}
         {(isLoading || isResolving) && (
-          <svg className="w-3.5 h-3.5 animate-spin text-violet-400 flex-shrink-0"
+          <svg className="w-3.5 h-3.5 animate-spin text-accent-400 flex-shrink-0"
             viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle cx="12" cy="12" r="10" stroke="currentColor"
               strokeWidth="3" strokeDasharray="31.4"
@@ -244,7 +245,7 @@ export default function LocationAutocomplete({
             type="button"
             onClick={() => { onChange(''); setIsOpen(false); }}
             aria-label="Clear search"
-            className="text-gray-600 hover:text-gray-400 transition-colors flex-shrink-0"
+            className="text-ink-600 hover:text-ink-400 transition-colors flex-shrink-0"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="2" strokeLinecap="round" className="w-3.5 h-3.5" aria-hidden="true">
@@ -263,7 +264,7 @@ export default function LocationAutocomplete({
           aria-label="Location suggestions"
           aria-busy={isLoading}
           className="absolute left-0 right-0 top-full mt-1.5 z-50
-            bg-[#161B25] border border-white/10 rounded-xl shadow-2xl
+            bg-surface border border-line/10 rounded-xl shadow-2xl
             overflow-hidden max-h-72 overflow-y-auto"
         >
           {/* Current location shortcut */}
@@ -274,19 +275,19 @@ export default function LocationAutocomplete({
               aria-selected={false}
               onClick={handleUseCurrentLocation}
               className="w-full flex items-center gap-3 px-3 py-2.5 text-left
-                hover:bg-white/[0.04] transition-colors border-b border-white/[0.04]
-                focus:outline-none focus-visible:bg-white/[0.06]"
+                hover:bg-overlay/[0.04] transition-colors border-b border-line/[0.04]
+                focus:outline-none focus-visible:bg-overlay/[0.06]"
             >
-              <span className="w-7 h-7 rounded-lg bg-violet-600/15 border border-violet-500/30
+              <span className="w-7 h-7 rounded-lg bg-accent-600/15 border border-accent-500/30
                 flex items-center justify-center flex-shrink-0" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="#9B8FFF"
+                <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('accent-icon')}
                   strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
                   className="w-3.5 h-3.5">
                   <circle cx="12" cy="12" r="3"/>
                   <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
                 </svg>
               </span>
-              <span className="text-sm font-medium text-violet-300">
+              <span className="text-sm font-medium text-accent-300">
                 Use current location
               </span>
             </button>
@@ -304,11 +305,11 @@ export default function LocationAutocomplete({
                 onMouseEnter={() => setHighlightedIdx(i)}
                 className={`w-full flex items-start gap-3 px-3 py-2.5 text-left
                   transition-colors focus:outline-none
-                  ${highlightedIdx === i ? 'bg-white/[0.06]' : 'hover:bg-white/[0.04]'}`}
+                  ${highlightedIdx === i ? 'bg-overlay/[0.06]' : 'hover:bg-overlay/[0.04]'}`}
               >
-                <span className="w-7 h-7 rounded-lg bg-white/[0.04] border border-white/[0.08]
+                <span className="w-7 h-7 rounded-lg bg-overlay/[0.04] border border-line/[0.08]
                   flex items-center justify-center flex-shrink-0 mt-0.5" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="#6B7280"
+                  <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-500')}
                     strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
                     className="w-3.5 h-3.5">
                     <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/>
@@ -316,9 +317,9 @@ export default function LocationAutocomplete({
                   </svg>
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm text-gray-200 truncate">{p.name}</p>
+                  <p className="text-sm text-ink-200 truncate">{p.name}</p>
                   {p.secondaryText && (
-                    <p className="text-xs text-gray-600 truncate">{p.secondaryText}</p>
+                    <p className="text-xs text-ink-600 truncate">{p.secondaryText}</p>
                   )}
                 </div>
               </button>
@@ -326,20 +327,20 @@ export default function LocationAutocomplete({
           ))}
 
           {isLoading && predictions.length === 0 && (
-            <li role="none" className="px-3 py-3 text-xs text-gray-500" aria-live="polite">Searching…</li>
+            <li role="none" className="px-3 py-3 text-xs text-ink-500" aria-live="polite">Searching…</li>
           )}
 
           {/* No results */}
           {search.status === 'done' && predictions.length === 0 && (
             <li role="none" className="px-3 py-4 text-center">
-              <p className="text-xs text-gray-600">No locations found in Pune</p>
+              <p className="text-xs text-ink-600">No locations found in Pune</p>
             </li>
           )}
 
           {search.status === 'error' && (
-            <li role="none" className="px-3 py-3 text-center text-xs text-red-300/90" aria-live="assertive">
+            <li role="none" className="px-3 py-3 text-center text-xs text-danger-300/90" aria-live="assertive">
               {describeMapsError(search.error, 'search')}{' '}
-              <button type="button" onClick={search.retry} className="underline text-gray-300">Retry</button>
+              <button type="button" onClick={search.retry} className="underline text-ink-300">Retry</button>
             </li>
           )}
         </ul>

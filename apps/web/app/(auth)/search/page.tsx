@@ -34,6 +34,7 @@ import {
   type PlaceResult,
   type PointScore,
 } from '@/lib/maps-api';
+import { cssColor, scoreColor, withAlpha } from '@/lib/theme';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TYPES
@@ -132,7 +133,7 @@ function ScoreBadge({ score, color }: { score: number; color: string }) {
       style={{
         borderColor: color,
         color,
-        background: `${color}12`,
+        background: withAlpha(color, 0.071),
       }}
       aria-label={`Safety score ${score}`}
     >
@@ -156,9 +157,9 @@ function PredictionRow({
   const score  = result?.kind === 'score' ? result.score : null;
 
   let category: { text: string; color: string } | null = null;
-  if (score) category = { text: score.label, color: score.color };
-  else if (result?.kind === 'outside') category = { text: 'Outside Pune', color: '#6B7280' };
-  else if (q.isError) category = { text: 'Score unavailable', color: '#6B7280' };
+  if (score) category = { text: score.label, color: scoreColor(score.color) };
+  else if (result?.kind === 'outside') category = { text: 'Outside Pune', color: cssColor('ink-500') };
+  else if (q.isError) category = { text: 'Score unavailable', color: cssColor('ink-500') };
 
   return (
     <button
@@ -166,21 +167,21 @@ function PredictionRow({
       onClick={onSelect}
       onMouseEnter={onHover}
       className={`w-full flex items-center gap-3 px-4 py-3.5
-        border-b border-white/[0.04] text-left transition-colors
-        ${highlighted ? 'bg-violet-600/08' : 'hover:bg-white/[0.03]'}`}
-      style={highlighted ? { background: 'rgba(124,92,252,0.06)' } : {}}
+        border-b border-line/[0.04] text-left transition-colors
+        ${highlighted ? 'bg-accent-600/08' : 'hover:bg-overlay/[0.03]'}`}
+      style={highlighted ? { background: withAlpha(cssColor('brand'), 0.06) } : {}}
     >
       {/* Score badge */}
       {score ? (
-        <ScoreBadge score={score.score} color={score.color} />
+        <ScoreBadge score={score.score} color={scoreColor(score.color)} />
       ) : (
-        <span className="w-10 h-10 rounded-full bg-white/[0.04]
-          border border-white/[0.08] flex items-center justify-center
+        <span className="w-10 h-10 rounded-full bg-overlay/[0.04]
+          border border-line/[0.08] flex items-center justify-center
           flex-shrink-0" aria-hidden="true">
           {q.isFetching ? (
-            <span className="w-4 h-4 rounded-full border-2 border-violet-500/30 border-t-violet-400 animate-spin" />
+            <span className="w-4 h-4 rounded-full border-2 border-accent-500/30 border-t-accent-400 animate-spin" />
           ) : (
-            <svg viewBox="0 0 24 24" fill="none" stroke="#4B5563"
+            <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-600')}
               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
               className="w-5 h-5">
               <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/>
@@ -192,9 +193,9 @@ function PredictionRow({
 
       {/* Labels */}
       <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-gray-100 truncate">{p.name}</p>
+        <p className="text-sm font-medium text-ink-100 truncate">{p.name}</p>
         {p.secondaryText && (
-          <p className="text-xs text-gray-500 truncate mt-0.5">{p.secondaryText}</p>
+          <p className="text-xs text-ink-500 truncate mt-0.5">{p.secondaryText}</p>
         )}
       </div>
 
@@ -202,14 +203,14 @@ function PredictionRow({
       {category && (
         <span
           className="text-[10px] font-medium px-2 py-0.5 rounded-full flex-shrink-0 border"
-          style={{ color: category.color, borderColor: `${category.color}40`, background: `${category.color}12` }}
+          style={{ color: category.color, borderColor: withAlpha(category.color, 0.251), background: withAlpha(category.color, 0.071) }}
         >
           {category.text}
         </span>
       )}
 
       {/* Arrow */}
-      <svg viewBox="0 0 24 24" fill="none" stroke="#374151"
+      <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-700')}
         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
         className="w-4 h-4 flex-shrink-0" aria-hidden="true">
         <polyline points="9 18 15 12 9 6"/>
@@ -287,22 +288,22 @@ function SearchPageContent() {
 
   return (
     <div
-      className="pointer-events-auto absolute inset-0 bg-[#0E1117]
+      className="pointer-events-auto absolute inset-0 bg-canvas
         flex flex-col md:px-24"
       style={{ paddingBottom: 'var(--nav-h)' }}
     >
       {/* ── Header ─────────────────────────────────────────────────────── */}
       <div className="flex items-center gap-3 px-4 pt-4 pb-3
-        border-b border-white/[0.06]">
+        border-b border-line/[0.06]">
 
         {/* Back button */}
         <button
           onClick={() => router.back()}
           aria-label="Go back"
-          className="w-9 h-9 rounded-xl bg-white/[0.05] border border-white/10
-            flex items-center justify-center text-gray-400
-            hover:text-white hover:bg-white/10 transition-all flex-shrink-0
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+          className="w-9 h-9 rounded-xl bg-overlay/[0.05] border border-line/10
+            flex items-center justify-center text-ink-400
+            hover:text-ink hover:bg-overlay/10 transition-all flex-shrink-0
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
@@ -313,11 +314,11 @@ function SearchPageContent() {
 
         {/* Search input */}
         <div className="flex-1 flex items-center gap-2 h-10 rounded-xl
-          bg-[#161B25] border border-white/10
-          focus-within:border-violet-500/60 focus-within:ring-1
-          focus-within:ring-violet-500/30 transition-all px-3">
+          bg-surface border border-line/10
+          focus-within:border-accent-500/60 focus-within:ring-1
+          focus-within:ring-accent-500/30 transition-all px-3">
 
-          <svg viewBox="0 0 24 24" fill="none" stroke="#6B7280"
+          <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-500')}
             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
             className="w-4 h-4 flex-shrink-0" aria-hidden="true">
             <circle cx="11" cy="11" r="8"/>
@@ -336,13 +337,13 @@ function SearchPageContent() {
             placeholder="Search locations in Pune…"
             aria-label="Search locations"
             autoComplete="off"
-            className="flex-1 bg-transparent text-sm text-gray-100
-              placeholder:text-gray-600 outline-none"
+            className="flex-1 bg-transparent text-sm text-ink-100
+              placeholder:text-ink-600 outline-none"
           />
 
           {/* Spinner */}
           {(isLoading || isLocating) && (
-            <svg className="w-4 h-4 text-violet-400 animate-spin flex-shrink-0"
+            <svg className="w-4 h-4 text-accent-400 animate-spin flex-shrink-0"
               viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <circle cx="12" cy="12" r="10" stroke="currentColor"
                 strokeWidth="3" strokeDasharray="31.4"
@@ -356,7 +357,7 @@ function SearchPageContent() {
               type="button"
               onClick={() => { setQuery(''); inputRef.current?.focus(); }}
               aria-label="Clear search"
-              className="text-gray-600 hover:text-gray-400 transition-colors
+              className="text-ink-600 hover:text-ink-400 transition-colors
                 focus:outline-none flex-shrink-0"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -391,13 +392,13 @@ function SearchPageContent() {
               );
             }}
             className="w-full flex items-center gap-3 px-4 py-3.5
-              border-b border-white/[0.04]
-              hover:bg-white/[0.03] transition-colors text-left"
+              border-b border-line/[0.04]
+              hover:bg-overlay/[0.03] transition-colors text-left"
           >
-            <span className="w-10 h-10 rounded-full bg-violet-600/15
-              border border-violet-500/30 flex items-center justify-center
+            <span className="w-10 h-10 rounded-full bg-accent-600/15
+              border border-accent-500/30 flex items-center justify-center
               flex-shrink-0" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#9B8FFF"
+              <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('accent-icon')}
                 strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
                 className="w-5 h-5">
                 <circle cx="12" cy="12" r="3"/>
@@ -405,10 +406,10 @@ function SearchPageContent() {
               </svg>
             </span>
             <div>
-              <p className="text-sm font-medium text-violet-300">
+              <p className="text-sm font-medium text-accent-300">
                 Use current location
               </p>
-              <p className="text-xs text-gray-600 mt-0.5">
+              <p className="text-xs text-ink-600 mt-0.5">
                 Check safety at your GPS position
               </p>
             </div>
@@ -419,7 +420,7 @@ function SearchPageContent() {
         {showRecent && (
           <div>
             <div className="flex items-center justify-between px-4 py-3">
-              <span className="text-[10px] font-medium text-gray-600
+              <span className="text-[10px] font-medium text-ink-600
                 uppercase tracking-widest">
                 Recent searches
               </span>
@@ -428,7 +429,7 @@ function SearchPageContent() {
                   clearRecentSearches();
                   setRecentSearches([]);
                 }}
-                className="text-[10px] text-gray-600 hover:text-gray-400
+                className="text-[10px] text-ink-600 hover:text-ink-400
                   transition-colors focus:outline-none"
               >
                 Clear
@@ -439,13 +440,13 @@ function SearchPageContent() {
                 key={p.placeId}
                 onClick={() => selectPrediction(p)}
                 className="w-full flex items-center gap-3 px-4 py-3
-                  border-b border-white/[0.04]
-                  hover:bg-white/[0.03] transition-colors text-left"
+                  border-b border-line/[0.04]
+                  hover:bg-overlay/[0.03] transition-colors text-left"
               >
-                <span className="w-9 h-9 rounded-lg bg-white/[0.04]
-                  border border-white/[0.08] flex items-center justify-center
+                <span className="w-9 h-9 rounded-lg bg-overlay/[0.04]
+                  border border-line/[0.08] flex items-center justify-center
                   flex-shrink-0" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="#4B5563"
+                  <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-600')}
                     strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
                     className="w-4 h-4">
                     <circle cx="12" cy="12" r="10"/>
@@ -453,9 +454,9 @@ function SearchPageContent() {
                   </svg>
                 </span>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm text-gray-300 truncate">{p.name}</p>
+                  <p className="text-sm text-ink-300 truncate">{p.name}</p>
                   {p.secondaryText && (
-                    <p className="text-xs text-gray-600 truncate mt-0.5">
+                    <p className="text-xs text-ink-600 truncate mt-0.5">
                       {p.secondaryText}
                     </p>
                   )}
@@ -467,16 +468,16 @@ function SearchPageContent() {
 
         {/* Searching… (first answer for this query not in yet) */}
         {isLoading && !showResults && (
-          <p className="px-4 py-6 text-center text-xs text-gray-500" role="status">Searching…</p>
+          <p className="px-4 py-6 text-center text-xs text-ink-500" role="status">Searching…</p>
         )}
 
         {/* Error */}
         {showError && (
           <div className="px-6 py-10 text-center" role="alert">
-            <p className="text-sm text-red-300/90 mb-3">{describeMapsError(search.error, 'search')}</p>
+            <p className="text-sm text-danger-300/90 mb-3">{describeMapsError(search.error, 'search')}</p>
             <button
               onClick={search.retry}
-              className="h-8 px-4 rounded-lg text-xs font-medium bg-white/[0.06] border border-white/10 text-gray-300 hover:border-white/20"
+              className="h-8 px-4 rounded-lg text-xs font-medium bg-overlay/[0.06] border border-line/10 text-ink-300 hover:border-line/20"
             >
               Try again
             </button>
@@ -487,7 +488,7 @@ function SearchPageContent() {
         {showResults && (
           <div>
             <div className="px-4 py-3">
-              <span className="text-[10px] font-medium text-gray-600
+              <span className="text-[10px] font-medium text-ink-600
                 uppercase tracking-widest">
                 Locations in Pune
               </span>
@@ -508,10 +509,10 @@ function SearchPageContent() {
         {showEmpty && (
           <div className="flex flex-col items-center justify-center
             gap-4 py-16 px-6">
-            <div className="w-14 h-14 rounded-2xl bg-white/[0.04]
-              border border-white/[0.08] flex items-center justify-center"
+            <div className="w-14 h-14 rounded-2xl bg-overlay/[0.04]
+              border border-line/[0.08] flex items-center justify-center"
               aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#374151"
+              <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-700')}
                 strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
                 className="w-7 h-7">
                 <circle cx="11" cy="11" r="8"/>
@@ -519,10 +520,10 @@ function SearchPageContent() {
               </svg>
             </div>
             <div className="text-center">
-              <p className="text-sm font-medium text-gray-400 mb-1">
+              <p className="text-sm font-medium text-ink-400 mb-1">
                 No locations found
               </p>
-              <p className="text-xs text-gray-600 max-w-xs leading-relaxed">
+              <p className="text-xs text-ink-600 max-w-xs leading-relaxed">
                 Try searching for a neighbourhood, landmark, or ward name in Pune
               </p>
             </div>
@@ -534,8 +535,8 @@ function SearchPageContent() {
                   key={area}
                   onClick={() => setQuery(area)}
                   className="px-3 py-1.5 rounded-full text-xs font-medium
-                    bg-white/[0.04] border border-white/10 text-gray-500
-                    hover:border-white/20 hover:text-gray-300 transition-all"
+                    bg-overlay/[0.04] border border-line/10 text-ink-500
+                    hover:border-line/20 hover:text-ink-300 transition-all"
                 >
                   {area}
                 </button>
@@ -547,7 +548,7 @@ function SearchPageContent() {
         {/* Initial hint */}
         {search.status === 'idle' && !showRecent && (
           <div className="px-4 py-8 text-center">
-            <p className="text-xs text-gray-600 leading-relaxed">
+            <p className="text-xs text-ink-600 leading-relaxed">
               Search for any neighbourhood, landmark, road,
               or ward in Pune to check its safety score
             </p>
@@ -557,8 +558,8 @@ function SearchPageContent() {
                   key={area}
                   onClick={() => setQuery(area)}
                   className="px-3 py-1.5 rounded-full text-xs
-                    bg-white/[0.04] border border-white/10 text-gray-500
-                    hover:border-white/20 hover:text-gray-300 transition-all"
+                    bg-overlay/[0.04] border border-line/10 text-ink-500
+                    hover:border-line/20 hover:text-ink-300 transition-all"
                 >
                   {area}
                 </button>

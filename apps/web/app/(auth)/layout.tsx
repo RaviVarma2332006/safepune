@@ -46,10 +46,10 @@ function GeolocationWatcher() {
 function AuthLoadingSkeleton() {
   return (
     <div className="fixed inset-0 z-50 flex flex-col items-center
-      justify-center bg-[#0E1117]" role="status" aria-label="Loading">
+      justify-center bg-canvas" role="status" aria-label="Loading">
       <div className="relative mb-6">
-        <div className="absolute inset-0 rounded-3xl bg-violet-500/20 animate-ping scale-150" />
-        <div className="relative w-16 h-16 rounded-3xl bg-violet-600
+        <div className="absolute inset-0 rounded-3xl bg-accent-500/20 animate-ping scale-150" />
+        <div className="relative w-16 h-16 rounded-3xl bg-accent-600
           flex items-center justify-center">
           <svg viewBox="0 0 24 24" fill="none" stroke="white"
             strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
@@ -58,7 +58,7 @@ function AuthLoadingSkeleton() {
           </svg>
         </div>
       </div>
-      <p className="text-xs text-gray-600 font-mono tracking-widest uppercase">
+      <p className="text-xs text-ink-600 font-mono tracking-widest uppercase">
         Loading SafePune
       </p>
     </div>
@@ -87,7 +87,7 @@ function SosFab() {
       style={{ bottom: 'calc(var(--nav-h) + 16px)' }}
     >
       {isActive && (
-        <span className="absolute inset-0 rounded-full bg-red-500/25 animate-ping pointer-events-none" />
+        <span className="absolute inset-0 rounded-full bg-danger-500/25 animate-ping pointer-events-none" />
       )}
       <button
         onClick={() => router.push('/sos')}
@@ -96,8 +96,8 @@ function SosFab() {
           'relative w-14 h-14 rounded-full flex items-center justify-center',
           'shadow-2xl transition-all duration-200 focus:outline-none',
           isActive
-            ? 'bg-red-500 scale-105 shadow-red-500/50'
-            : 'bg-red-600 shadow-red-600/30 hover:bg-red-500 active:scale-95',
+            ? 'bg-danger-500 scale-105 shadow-danger-500/50'
+            : 'bg-danger-600 shadow-danger-600/30 hover:bg-danger-500 active:scale-95',
         ].join(' ')}
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="white"
@@ -178,7 +178,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
      * This ensures clicks on the empty map area reach the map,
      * while buttons/chips/sheets still receive clicks.
      */
-    <div className="fixed inset-0 overflow-hidden bg-[#0E1117] pointer-events-none">
+    <div className="fixed inset-0 overflow-hidden bg-canvas pointer-events-none">
 
       {/* ── MAP LAYER (z-0) — receives all clicks not caught by UI ──── */}
       <div className="absolute inset-0 z-0 pointer-events-auto">

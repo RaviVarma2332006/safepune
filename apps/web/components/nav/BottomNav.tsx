@@ -161,18 +161,18 @@ function SosButton({ isActive, isCurrentPage, status, onTap }: SosButtonProps) {
       aria-current={isCurrentPage ? 'page' : undefined}
       aria-live="polite"
       aria-atomic="true"
-      className="relative h-full px-2 flex flex-col items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0E1117] rounded-2xl"
+      className="relative h-full px-2 flex flex-col items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-danger-500 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas rounded-2xl"
     >
       {/* Outer pulse ring — only when SOS is active */}
       {isActive && (
         <>
           <span
             aria-hidden="true"
-            className="absolute w-14 h-14 rounded-full bg-red-500/20 animate-ping pointer-events-none"
+            className="absolute w-14 h-14 rounded-full bg-danger-500/20 animate-ping pointer-events-none"
           />
           <span
             aria-hidden="true"
-            className="absolute w-14 h-14 rounded-full bg-red-500/10 animate-pulse pointer-events-none"
+            className="absolute w-14 h-14 rounded-full bg-danger-500/10 animate-pulse pointer-events-none"
           />
         </>
       )}
@@ -183,16 +183,16 @@ function SosButton({ isActive, isCurrentPage, status, onTap }: SosButtonProps) {
           'relative z-10 w-11 h-11 rounded-full flex items-center justify-center',
           'shadow-lg transition-all duration-200',
           isTriggering
-            ? 'bg-red-600/70 scale-95 shadow-red-500/20'
+            ? 'bg-danger-600/70 scale-95 shadow-danger-500/20'
             : isActive
-            ? 'bg-red-500 shadow-red-500/50 scale-105'
-            : 'bg-red-600 shadow-red-600/40 active:scale-95',
+            ? 'bg-danger-500 shadow-danger-500/50 scale-105'
+            : 'bg-danger-600 shadow-danger-600/40 active:scale-95',
         ].join(' ')}
       >
         {isTriggering ? (
           /* Spinner while triggering */
           <svg
-            className="w-6 h-6 text-white animate-spin"
+            className="w-6 h-6 text-on-accent animate-spin"
             viewBox="0 0 24 24"
             fill="none"
             aria-hidden="true"
@@ -225,10 +225,10 @@ function SosButton({ isActive, isCurrentPage, status, onTap }: SosButtonProps) {
         className={[
           'mt-0.5 text-[10px] leading-3 font-bold tracking-widest font-mono',
           isActive
-            ? 'text-red-400'
+            ? 'text-danger-400'
             : isTriggering
-            ? 'text-red-500/70'
-            : 'text-red-500',
+            ? 'text-danger-label/70'
+            : 'text-danger-label',
         ].join(' ')}
       >
         {isTriggering ? 'SENDING' : isActive ? 'ACTIVE' : 'SOS'}
@@ -248,8 +248,8 @@ interface TabItemProps {
 }
 
 function TabItem({ tab, active, onTap }: TabItemProps) {
-  const accentColor = 'text-violet-400';
-  const mutedColor  = 'text-gray-500';
+  const accentColor = 'text-accent-400';
+  const mutedColor  = 'text-ink-500';
 
   return (
     <Link
@@ -257,15 +257,15 @@ function TabItem({ tab, active, onTap }: TabItemProps) {
       onClick={onTap}
       aria-label={tab.label}
       aria-current={active ? 'page' : undefined}
-      className="relative flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[44px] px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0E1117] rounded-lg"
+      className="relative flex flex-col items-center justify-center gap-0.5 min-w-[44px] min-h-[44px] px-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-2 focus-visible:ring-offset-canvas rounded-lg"
     >
       {/* Badge */}
       {!!tab.badge && tab.badge > 0 && (
         <span
           aria-label={`${tab.badge} unread`}
-          className="absolute top-0 right-1.5 w-4 h-4 rounded-full bg-red-500 flex items-center justify-center"
+          className="absolute top-0 right-1.5 w-4 h-4 rounded-full bg-danger-500 flex items-center justify-center"
         >
-          <span className="text-[9px] font-bold text-white leading-none">
+          <span className="text-[9px] font-bold text-on-accent leading-none">
             {tab.badge > 9 ? '9+' : tab.badge}
           </span>
         </span>
@@ -382,9 +382,9 @@ export default function BottomNav({ notificationCount = 0 }: BottomNavProps) {
           'fixed bottom-0 left-0 right-0 z-40',
           'md:hidden',
           'flex items-center justify-around',
-          'bg-[#0E1117]/95 backdrop-blur-md',
-          'border-t border-white/[0.06]',
-          'shadow-[0_-4px_24px_rgba(0,0,0,0.4)]',
+          'bg-canvas/95 backdrop-blur-md',
+          'border-t border-line/[0.06]',
+          'shadow-nav',
         ].join(' ')}
         // 64 px of bar plus the safe area below it
         style={{ height: 'var(--nav-h)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}

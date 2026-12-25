@@ -26,9 +26,9 @@ export default function TermsPage() {
         ]} />
       </Section>
       <Section title="Your data">
-        <p className="leading-relaxed text-[#B4C0DC]">
+        <p className="leading-relaxed text-site-body">
           The demo stores only what you enter or do in the app, plus basic login details. See{' '}
-          <a href="/privacy" className="text-[#A68DFE] underline underline-offset-2">Privacy</a>.
+          <a href="/privacy" className="text-brand-soft underline underline-offset-2">Privacy</a>.
         </p>
       </Section>
       <div className="mt-12 flex"><LinkButton href="/">Back to home</LinkButton></div>

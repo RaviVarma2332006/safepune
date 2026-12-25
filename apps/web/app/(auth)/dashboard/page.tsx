@@ -34,7 +34,9 @@ import { addIconMarker, svgUrl, type IconMarker } from '@/components/map/map-ove
 import { useMapStore, type EmergencyMarker, type ViewportBounds } from '@/stores/map-store';
 import { useSosIsActive } from '@/stores/sos-store';
 import { useUser }        from '@/stores/auth-store';
+import HeaderMenu from '@/components/nav/HeaderMenu';
 import RecentReports from '@/components/reports/RecentReports';
+import ThemeToggle from '@/components/ui/ThemeToggle';
 import {
   describeMapsError,
   fetchEmergencyServices,
@@ -45,6 +47,7 @@ import {
   type PointScore,
   type ViewportMarker,
 } from '@/lib/maps-api';
+import { cssColor, currentTheme, fillColor, fillToken, hexColor, rgbaColor, scoreToken, useTheme, withAlpha } from '@/lib/theme';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — CONSTANTS / TYPES
@@ -66,7 +69,7 @@ interface Selection {
   nonce: number;
 }
 
-const NEUTRAL = '#6B7280';
+const NEUTRAL = 'ink-500';
 
 function formatDistance(m: number): string {
   return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`;
@@ -90,7 +93,8 @@ async function placeNameFor(lat: number, lng: number): Promise<string | null> {
   }
 }
 
-function pinSvg(color: string, text: string): string {
+function pinSvg(token: string, text: string): string {
+  const color = hexColor(token);
   return `
 <svg xmlns="http://www.w3.org/2000/svg" width="36" height="48" viewBox="0 0 36 48">
   <path d="M18 0C8.06 0 0 8.06 0 18c0 13.5 18 30 18 30s18-16.5 18-30C36 8.06 27.94 0 18 0z"
@@ -101,13 +105,14 @@ function pinSvg(color: string, text: string): string {
 </svg>`.trim();
 }
 
-function markerSvg(color: string, score: number, isArea: boolean): string {
+function markerSvg(token: string, score: number, isArea: boolean): string {
+  const color = hexColor(token);
   const r = isArea ? 13 : 11;
   const s = r * 2 + 4;
   return `
 <svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 ${s} ${s}">
-  <circle cx="${s / 2}" cy="${s / 2}" r="${r}" fill="#0E1117" fill-opacity="0.85"
-    stroke="${color}" stroke-width="${isArea ? 2.5 : 1.5}"/>
+  <circle cx="${s / 2}" cy="${s / 2}" r="${r}" fill="${hexColor('marker')}" fill-opacity="${currentTheme() === 'light' ? 1 : 0.85}"
+    stroke="${hexColor(fillToken(token))}" stroke-width="${isArea ? 2.5 : 1.5}"/>
   <text x="${s / 2}" y="${s / 2 + 3.5}" text-anchor="middle" font-family="JetBrains Mono,monospace"
     font-size="${isArea ? 10 : 9}" font-weight="700" fill="${color}">${score}</text>
 </svg>`.trim();
@@ -133,16 +138,17 @@ function MapClickHandler({ onPick }: { onPick: (lat: number, lng: number) => voi
 }
 
 /** The selected-point pin. Grey "…" while loading, score colour when ready. */
-function SelectedPinMarker({ sel, color, text }: { sel: Selection; color: string; text: string }) {
+function SelectedPinMarker({ sel, token, text }: { sel: Selection; token: string; text: string }) {
+  const { theme }   = useTheme();
   const { map, gl } = useMapContext();
   const markerRef = useRef<IconMarker | null>(null);
-  const latest = useRef({ sel, color, text });
-  latest.current = { sel, color, text };
+  const latest = useRef({ sel, token, text });
+  latest.current = { sel, token, text };
 
   useEffect(() => {
     const now = latest.current;
     const marker = addIconMarker(gl, map, {
-      position: now.sel, url: svgUrl(pinSvg(now.color, now.text)), width: 36, height: 48,
+      position: now.sel, url: svgUrl(pinSvg(now.token, now.text)), width: 36, height: 48,
       anchor: 'bottom', title: 'Selected location', zIndex: 50,
     });
     markerRef.current = marker;
@@ -156,8 +162,8 @@ function SelectedPinMarker({ sel, color, text }: { sel: Selection; color: string
   }, [sel.lat, sel.lng, sel.nonce, map]);
 
   useEffect(() => {
-    markerRef.current?.setIcon(svgUrl(pinSvg(color, text)), 36, 48);
-  }, [color, text]);
+    markerRef.current?.setIcon(svgUrl(pinSvg(token, text)), 36, 48);
+  }, [token, text, theme]);
 
   return null;
 }
@@ -165,6 +171,7 @@ function SelectedPinMarker({ sel, color, text }: { sel: Selection; color: string
 /** Score markers for the visible area from GET /scores/viewport. */
 function ViewportScoreMarkers({ onSelect }: { onSelect: (lat: number, lng: number, name?: string) => void }) {
   const { map, gl } = useMapContext();
+  const { theme } = useTheme();   // marker images are drawn in its colours
   const rawBounds = useMapStore((s) => s.viewportBounds);
   // 4 dp ≈ 11 m: ignore sub-pixel jitter so identical views share a cache entry.
   const key = rawBounds
@@ -197,7 +204,7 @@ function ViewportScoreMarkers({ onSelect }: { onSelect: (lat: number, lng: numbe
       const size   = isArea ? 30 : 26;
       return addIconMarker(gl, map, {
         position: { lat: m.lat, lng: m.lng },
-        url:      svgUrl(markerSvg(m.color, m.score, isArea)),
+        url:      svgUrl(markerSvg(scoreToken(m.color), m.score, isArea)),
         width:    size,
         height:   size,
         title:    `${m.location?.name ?? 'Area'}: ${m.score} (${m.label})`,
@@ -206,7 +213,7 @@ function ViewportScoreMarkers({ onSelect }: { onSelect: (lat: number, lng: numbe
       });
     });
     return () => created.forEach((mk) => mk.remove());
-  }, [data, map, gl]);
+  }, [data, map, gl, theme]);
 
   return null;
 }
@@ -295,13 +302,14 @@ function EmergencyLayer() {
   );
 }
 
-const USER_DOT_URL = svgUrl(`
+const userDotUrl = () => svgUrl(`
 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
-  <circle cx="10" cy="10" r="9" fill="rgba(124,92,252,0.15)" stroke="rgba(124,92,252,0.4)" stroke-width="1"/>
-  <circle cx="10" cy="10" r="5" fill="#7C5CFC" stroke="white" stroke-width="1.5"/>
+  <circle cx="10" cy="10" r="9" fill="${rgbaColor('brand', 0.15)}" stroke="${rgbaColor('brand', 0.4)}" stroke-width="1"/>
+  <circle cx="10" cy="10" r="5" fill="${hexColor('brand')}" stroke="white" stroke-width="1.5"/>
 </svg>`);
 
 function UserLocationDot() {
+  const { theme }    = useTheme();
   const { map, gl }  = useMapContext();
   const userPosition = useMapStore((s) => s.userPosition);
   const markerRef    = useRef<IconMarker | null>(null);
@@ -312,11 +320,12 @@ function UserLocationDot() {
       markerRef.current.setPosition(userPosition);
     } else {
       markerRef.current = addIconMarker(gl, map, {
-        position: userPosition, url: USER_DOT_URL, width: 20, height: 20, title: 'Your location', zIndex: 30,
+        position: userPosition, url: userDotUrl(), width: 20, height: 20, title: 'Your location', zIndex: 30,
       });
     }
   }, [userPosition, map, gl]);
 
+  useEffect(() => { markerRef.current?.setIcon(userDotUrl(), 20, 20); }, [theme]);
   useEffect(() => () => { markerRef.current?.remove(); markerRef.current = null; }, [map]);
   return null;
 }
@@ -328,38 +337,38 @@ function UserLocationDot() {
 function TopBar({ onSearchTap }: { onSearchTap: () => void }) {
   const user = useUser();
   return (
-    <div className="pointer-events-auto flex items-center gap-3">
+    <div className="pointer-events-auto relative z-10 flex items-center gap-3">
       <button
         onClick={onSearchTap}
         aria-label="Search a location"
         className="flex-1 flex items-center gap-3 h-12 rounded-2xl
-          bg-[#161B25]/95 backdrop-blur-md border border-white/10
-          px-4 shadow-xl hover:border-white/20 transition-all
-          focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+          bg-surface/95 backdrop-blur-md border border-line/10
+          px-4 shadow-xl hover:border-line/20 transition-all
+          focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="#6B7280" strokeWidth="2"
+        <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-500')} strokeWidth="2"
           strokeLinecap="round" strokeLinejoin="round"
           className="w-4 h-4 flex-shrink-0" aria-hidden="true">
           <circle cx="11" cy="11" r="8"/>
           <line x1="21" y1="21" x2="16.65" y2="16.65"/>
         </svg>
-        <span className="text-sm text-gray-500 flex-1 text-left">Search any location…</span>
-        <span className="text-[10px] font-mono text-gray-700 bg-white/[0.04]
-          px-2 py-0.5 rounded-md border border-white/[0.06]">Pune</span>
+        <span className="text-sm text-ink-500 flex-1 text-left">Search any location…</span>
+        <span className="text-[10px] font-mono text-ink-700 bg-overlay/[0.04]
+          px-2 py-0.5 rounded-md border border-line/[0.06]">Pune</span>
       </button>
 
-      <button
-        onClick={() => window.location.href = '/profile'}
-        aria-label="Go to profile"
-        className="w-12 h-12 rounded-2xl bg-[#161B25]/95 backdrop-blur-md
-          border border-white/10 flex items-center justify-center
-          shadow-xl hover:border-white/20 transition-all shrink-0
-          focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+      <HeaderMenu
+        label="Profile and theme"
+        items={[{ label: 'Profile', href: '/profile' }]}
+        footer={<ThemeToggle variant="menu" />}
+        buttonClassName="w-12 h-12 rounded-2xl bg-surface/95 backdrop-blur-md
+          border border-line/10 flex items-center justify-center
+          shadow-xl hover:border-line/20 transition-all shrink-0"
       >
-        <span className="text-base font-semibold text-violet-400">
+        <span className="text-base font-semibold text-accent-400">
           {user?.fullName?.charAt(0).toUpperCase() ?? '?'}
         </span>
-      </button>
+      </HeaderMenu>
     </div>
   );
 }
@@ -378,11 +387,11 @@ function LayerChip({
       className={`pointer-events-auto flex items-center gap-1.5 h-8 px-3
         rounded-full text-xs font-medium transition-all duration-200
         border backdrop-blur-md shadow-lg
-        focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
+        focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500
         ${active
-          ? 'bg-[#161B25]/95 border-current text-current scale-105'
-          : 'bg-[#161B25]/80 border-white/10 text-gray-500 hover:border-white/20'}`}
-      style={active ? { color, borderColor: `${color}60` } : {}}
+          ? 'bg-surface/95 border-current text-current scale-105'
+          : 'bg-surface/80 border-line/10 text-ink-500 hover:border-line/20'}`}
+      style={active ? { color, borderColor: withAlpha(color, 0.376) } : {}}
     >
       <span aria-hidden="true">{icon}</span>
       {label}
@@ -402,7 +411,7 @@ function LayerChips() {
   return (
     <div className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-none">
       <LayerChip
-        label="Heatmap" active={false} color="#F4A642"
+        label="Heatmap" active={false} color={cssColor('fair')}
         onToggle={() => router.push('/heatmap')}
         icon={
           <svg viewBox="0 0 24 24" fill="currentColor" className="w-3.5 h-3.5" aria-hidden="true">
@@ -412,7 +421,7 @@ function LayerChips() {
         }
       />
       <LayerChip
-        label="Police" active={showPolice} color="#4A6FA5" count={policeCount}
+        label="Police" active={showPolice} color={cssColor('police')} count={policeCount}
         onToggle={togglePolice}
         icon={
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -423,7 +432,7 @@ function LayerChips() {
         }
       />
       <LayerChip
-        label="Hospitals" active={showHospital} color="#E05C5C" count={hospitalCount}
+        label="Hospitals" active={showHospital} color={cssColor('bad')} count={hospitalCount}
         onToggle={toggleHospital}
         icon={
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -435,7 +444,7 @@ function LayerChips() {
         }
       />
       <LayerChip
-        label="Report" active={false} color="#7ECBA1"
+        label="Report" active={false} color={cssColor('good')}
         onToggle={() => router.push('/report')}
         icon={
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -467,9 +476,9 @@ function ScoreRing({ score, color, size = 72 }: { score: number; color: string; 
   return (
     <div className="relative flex-shrink-0" style={{ width: size, height: size }}>
       <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }} aria-hidden="true">
-        <circle cx={size/2} cy={size/2} r={r} fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="7"/>
+        <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={withAlpha(cssColor('overlay'), 0.06)} strokeWidth="7"/>
         <circle cx={size/2} cy={size/2} r={r} fill="none"
-          stroke={color} strokeWidth="7" strokeLinecap="round"
+          stroke={fillColor(color)} strokeWidth="7" strokeLinecap="round"
           strokeDasharray={circ} strokeDashoffset={offset}
           style={{ transition: 'stroke-dashoffset 1.2s cubic-bezier(.4,0,.2,1), stroke .5s ease' }}/>
       </svg>
@@ -477,7 +486,7 @@ function ScoreRing({ score, color, size = 72 }: { score: number; color: string; 
         <span className="text-base font-bold font-mono leading-none" style={{ color }}>
           {Math.round(displayed)}
         </span>
-        <span className="text-[9px] text-gray-600 mt-0.5">/ 100</span>
+        <span className="text-[9px] text-ink-600 mt-0.5">/ 100</span>
       </div>
     </div>
   );
@@ -524,7 +533,7 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
     }
   };
 
-  const color = score?.color ?? NEUTRAL;
+  const color = cssColor(score ? scoreToken(score.color) : NEUTRAL);
   const topFactors = score
     ? [...score.factors].sort((a, b) => b.contribution - a.contribution).slice(0, 4)
     : [];
@@ -532,8 +541,8 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
   return (
     <div
       className="pointer-events-auto absolute left-0 right-0 bottom-0
-        rounded-t-3xl border-t border-white/[0.08] shadow-2xl
-        bg-[#0E1117]/98 backdrop-blur-xl overflow-hidden
+        rounded-t-3xl border-t border-line/[0.08] shadow-2xl
+        bg-canvas/98 backdrop-blur-xl overflow-hidden
         flex flex-col transition-[height] duration-300 ease-out"
       style={{ height: HEIGHTS[snap] }}
       role="region"
@@ -551,39 +560,39 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
         aria-label={snap === 'expanded' ? 'Collapse' : 'Expand'}
         onKeyDown={(e) => e.key === 'Enter' && setSnap(snap === 'expanded' ? 'peek' : 'expanded')}
       >
-        <div className={`rounded-full bg-white/10 transition-all ${snap === 'expanded' ? 'w-12 h-1' : 'w-10 h-1'}`} />
+        <div className={`rounded-full bg-overlay/10 transition-all ${snap === 'expanded' ? 'w-12 h-1' : 'w-10 h-1'}`} />
       </div>
 
       {sel && (
         <>
         <div className="flex-1 min-h-0 overflow-y-auto md:px-24">
           {/* Header */}
-          <div className="flex items-start gap-4 px-5 py-3 border-b border-white/[0.06]">
+          <div className="flex items-start gap-4 px-5 py-3 border-b border-line/[0.06]">
             {score ? (
               <ScoreRing score={score.score} color={color} />
             ) : (
-              <div className="w-[72px] h-[72px] rounded-full border-[7px] border-white/[0.06] flex-shrink-0
+              <div className="w-[72px] h-[72px] rounded-full border-[7px] border-line/[0.06] flex-shrink-0
                 flex items-center justify-center" aria-hidden="true">
                 {isLoading
-                  ? <span className="w-5 h-5 rounded-full border-2 border-violet-500/30 border-t-violet-400 animate-spin" />
-                  : <span className="text-gray-600 font-mono text-sm">—</span>}
+                  ? <span className="w-5 h-5 rounded-full border-2 border-accent-500/30 border-t-accent-400 animate-spin" />
+                  : <span className="text-ink-600 font-mono text-sm">—</span>}
               </div>
             )}
 
             <div className="flex-1 min-w-0">
-              <h2 className="text-base font-semibold text-white truncate">{sel.name}</h2>
+              <h2 className="text-base font-semibold text-ink truncate">{sel.name}</h2>
 
               {isLoading && (
-                <p className="text-xs text-gray-500 mt-2" role="status">Calculating safety score…</p>
+                <p className="text-xs text-ink-500 mt-2" role="status">Calculating safety score…</p>
               )}
 
               {!isLoading && error !== null && error !== undefined && (
                 <div className="mt-2" role="alert">
-                  <p className="text-xs text-red-300/90 leading-relaxed">{describeMapsError(error)}</p>
+                  <p className="text-xs text-danger-300/90 leading-relaxed">{describeMapsError(error)}</p>
                   <button
                     onClick={onRetry}
-                    className="mt-2 h-7 px-3 rounded-lg text-[11px] font-medium bg-white/[0.06]
-                      border border-white/10 text-gray-300 hover:border-white/20"
+                    className="mt-2 h-7 px-3 rounded-lg text-[11px] font-medium bg-overlay/[0.06]
+                      border border-line/10 text-ink-300 hover:border-line/20"
                   >
                     Try again
                   </button>
@@ -595,22 +604,22 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
                   <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                     <span
                       className="text-xs font-semibold px-2.5 py-0.5 rounded-full border"
-                      style={{ color, borderColor: `${color}40`, background: `${color}12` }}
+                      style={{ color, borderColor: withAlpha(color, 0.251), background: withAlpha(color, 0.071) }}
                     >
                       {score.label}
                     </span>
-                    <span className="text-[10px] font-mono text-gray-700 bg-white/[0.04]
-                      px-2 py-0.5 rounded-md border border-white/[0.06]">
+                    <span className="text-[10px] font-mono text-ink-700 bg-overlay/[0.04]
+                      px-2 py-0.5 rounded-md border border-line/[0.06]">
                       {score.dataBasis.source === 'live' ? 'Live score' : 'Stored score'}
                     </span>
                     {score.dataBasis.includesSampleData && (
-                      <span className="text-[10px] font-mono text-amber-400/80 bg-amber-400/[0.06]
-                        px-2 py-0.5 rounded-md border border-amber-400/20">
+                      <span className="text-[10px] font-mono text-warn-400/80 bg-warn-400/[0.06]
+                        px-2 py-0.5 rounded-md border border-warn-400/20">
                         Sample data
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500 mt-2 leading-relaxed line-clamp-2">{score.advice}</p>
+                  <p className="text-xs text-ink-500 mt-2 leading-relaxed line-clamp-2">{score.advice}</p>
                 </>
               )}
             </div>
@@ -618,12 +627,12 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
             <button
               onClick={onClose}
               aria-label="Close"
-              className="w-7 h-7 rounded-full bg-white/[0.05] flex items-center
-                justify-center hover:bg-white/10 transition-colors flex-shrink-0
-                focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+              className="w-7 h-7 rounded-full bg-overlay/[0.05] flex items-center
+                justify-center hover:bg-overlay/10 transition-colors flex-shrink-0
+                focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
-                className="w-3.5 h-3.5 text-gray-500" aria-hidden="true">
+                className="w-3.5 h-3.5 text-ink-500" aria-hidden="true">
                 <line x1="18" y1="6" x2="6" y2="18"/>
                 <line x1="6" y1="6" x2="18" y2="18"/>
               </svg>
@@ -632,31 +641,31 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
 
           {/* Expanded content */}
           {snap === 'expanded' && score && (
-            <div className="px-5 py-4 border-b border-white/[0.04]">
-              <p className="text-[10px] font-medium text-gray-600 uppercase tracking-widest mb-3">
+            <div className="px-5 py-4 border-b border-line/[0.04]">
+              <p className="text-[10px] font-medium text-ink-600 uppercase tracking-widest mb-3">
                 Top safety factors
               </p>
               {topFactors.map((f) => {
                 const value = Math.round(f.normalisedValue * 100);
                 return (
                   <div key={f.name} className="flex items-center gap-2 mb-2.5">
-                    <span className="text-xs text-gray-600 w-32 flex-shrink-0 truncate">{f.label}</span>
-                    <div className="flex-1 h-1.5 bg-white/[0.05] rounded-full overflow-hidden">
+                    <span className="text-xs text-ink-600 w-32 flex-shrink-0 truncate">{f.label}</span>
+                    <div className="flex-1 h-1.5 bg-overlay/[0.05] rounded-full overflow-hidden">
                       <div className="h-full rounded-full"
-                        style={{ width: `${value}%`, background: color, transition: 'width 1s ease' }} />
+                        style={{ width: `${value}%`, background: fillColor(color), transition: 'width 1s ease' }} />
                     </div>
                     <span className="text-[10px] font-mono w-6 text-right" style={{ color }}>{value}</span>
                   </div>
                 );
               })}
-              <div className="mt-3 flex flex-col gap-1 text-[11px] text-gray-500">
+              <div className="mt-3 flex flex-col gap-1 text-[11px] text-ink-500">
                 {score.nearestPoliceStation && (
                   <p>Police: {score.nearestPoliceStation.name} · {formatDistance(score.nearestPoliceStation.distanceM)}</p>
                 )}
                 {score.nearestHospital && (
                   <p>Hospital: {score.nearestHospital.name} · {formatDistance(score.nearestHospital.distanceM)}</p>
                 )}
-                <p className="text-gray-700">
+                <p className="text-ink-700">
                   Based on {score.dataBasis.crimeRecords} crime records and {score.dataBasis.userReports} reports
                   within {formatDistance(score.dataBasis.radiusM)}.
                 </p>
@@ -670,26 +679,26 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
               onClick={() => router.push(`/location/${score.location!.id}`)}
               className="mx-5 my-3 h-9 rounded-xl text-xs font-medium
                 flex items-center justify-between px-3
-                bg-white/[0.04] border border-white/10 text-gray-300
-                hover:border-white/20 transition-all"
+                bg-overlay/[0.04] border border-line/10 text-ink-300
+                hover:border-line/20 transition-all"
               style={{ width: 'calc(100% - 40px)' }}
               aria-label={`View details for ${score.location.name}`}
             >
               <span>Area details: {score.location.name}</span>
-              <span className="text-gray-600 font-mono">{formatDistance(score.location.distanceM)} →</span>
+              <span className="text-ink-600 font-mono">{formatDistance(score.location.distanceM)} →</span>
             </button>
           )}
         </div>
 
           {/* Action buttons: outside the scrolling part, clear of the SOS button's corner */}
-          <div className="flex-shrink-0 px-5 md:px-[116px] py-3 flex gap-3 border-t border-white/[0.06]">
+          <div className="flex-shrink-0 px-5 md:px-[116px] py-3 flex gap-3 border-t border-line/[0.06]">
             <a
               href={`https://maps.google.com/?q=${sel.lat},${sel.lng}`}
               target="_blank" rel="noopener noreferrer"
               className="flex-1 h-9 rounded-xl text-xs font-medium
                 flex items-center justify-center gap-1.5
-                bg-white/[0.04] border border-white/10 text-gray-400
-                hover:border-white/20 hover:text-gray-300 transition-all"
+                bg-overlay/[0.04] border border-line/10 text-ink-400
+                hover:border-line/20 hover:text-ink-300 transition-all"
               aria-label="Open in Google Maps"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -704,8 +713,8 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
                 `/report?lat=${sel.lat}&lng=${sel.lng}&location=${encodeURIComponent(sel.name)}`,
               )}
               className="flex-1 h-9 rounded-xl text-xs font-medium
-                bg-violet-600/90 hover:bg-violet-500 transition-colors
-                flex items-center justify-center gap-1.5 text-white"
+                bg-accent-600/90 hover:bg-accent-500 transition-colors
+                flex items-center justify-center gap-1.5 text-on-accent"
               aria-label="Report an incident here"
             >
               Report incident
@@ -736,18 +745,18 @@ function TapHint({ dismissed }: { dismissed: boolean }) {
     <div
       data-testid="tap-hint"
       aria-hidden={hidden}
-      className={`self-center flex items-center gap-2 bg-[#161B25]/90 backdrop-blur-md
-        border border-white/10 rounded-full px-4 py-2 shadow-lg
+      className={`self-center flex items-center gap-2 bg-surface/90 backdrop-blur-md
+        border border-line/10 rounded-full px-4 py-2 shadow-lg
         transition-opacity duration-500 motion-reduce:transition-none
         ${hidden ? 'opacity-0' : 'opacity-100'}`}
     >
-      <svg viewBox="0 0 24 24" fill="none" stroke="#9CA3AF"
+      <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-400')}
         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
         className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true">
         <path d="M9 11l3 3L22 4"/>
         <path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/>
       </svg>
-      <span className="text-xs text-gray-400">Tap anywhere on the map to check safety</span>
+      <span className="text-xs text-ink-400">Tap anywhere on the map to check safety</span>
     </div>
   );
 }
@@ -758,10 +767,10 @@ function ReportsTicker() {
     <div
       data-testid="reports-ticker"
       className="ml-3 mr-16 mb-7 max-w-md flex items-center gap-3 rounded-xl px-3 py-2
-        bg-[#161B25]/90 backdrop-blur-md border border-white/10 shadow-lg"
+        bg-surface/90 backdrop-blur-md border border-line/10 shadow-lg"
     >
-      <span className="text-[10px] font-mono font-semibold text-teal-300 tracking-widest
-        border border-teal-500/30 rounded px-1.5 py-0.5 flex-shrink-0">
+      <span className="text-[10px] font-mono font-semibold text-ok-300 tracking-widest
+        border border-ok-500/30 rounded px-1.5 py-0.5 flex-shrink-0">
         REPORTS
       </span>
       <RecentReports />
@@ -819,7 +828,7 @@ function DashboardPageContent() {
   }, [sel, setMapControlsHidden]);
   useEffect(() => () => setMapControlsHidden(false), [setMapControlsHidden]);
 
-  const pinColor = scoreQuery.data?.color ?? NEUTRAL;
+  const pinToken = scoreQuery.data ? scoreToken(scoreQuery.data.color) : NEUTRAL;
   const pinText  = scoreQuery.data ? String(scoreQuery.data.score) : scoreQuery.isError ? '!' : '…';
 
   return (
@@ -831,7 +840,7 @@ function DashboardPageContent() {
           <ViewportScoreMarkers onSelect={selectPoint} />
           <EmergencyLayer />
           <UserLocationDot />
-          {sel && <SelectedPinMarker sel={sel} color={pinColor} text={pinText} />}
+          {sel && <SelectedPinMarker sel={sel} token={pinToken} text={pinText} />}
         </>
       )}
 
@@ -845,12 +854,12 @@ function DashboardPageContent() {
             <button
               onClick={() => router.push('/sos')}
               className="pointer-events-auto w-full flex items-center gap-3
-                h-11 rounded-2xl bg-red-500/10 border border-red-500/30 px-4
-                hover:bg-red-500/15 transition-all backdrop-blur-md"
+                h-11 rounded-2xl bg-danger-500/10 border border-danger-500/30 px-4
+                hover:bg-danger-500/15 transition-all backdrop-blur-md"
               aria-label="View active SOS"
             >
-              <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse flex-shrink-0" aria-hidden="true"/>
-              <span className="text-sm font-medium text-red-400 flex-1 text-left">
+              <div className="w-2 h-2 rounded-full bg-danger-500 animate-pulse flex-shrink-0" aria-hidden="true"/>
+              <span className="text-sm font-medium text-danger-400 flex-1 text-left">
                 SOS alert is active — tap to view
               </span>
             </button>

@@ -10,13 +10,15 @@
 
 'use client';
 
+import { cssColor } from '@/lib/theme';
+
 export default function OfflinePage() {
   return (
-    <main className="min-h-screen flex items-center justify-center px-6 bg-[#0E1117]">
+    <main className="min-h-screen flex items-center justify-center px-6 bg-canvas">
       <div className="w-full max-w-sm flex flex-col items-center gap-6 text-center">
-        <div className="w-14 h-14 rounded-2xl bg-white/[0.04] border border-white/[0.08]
+        <div className="w-14 h-14 rounded-2xl bg-overlay/[0.04] border border-line/[0.08]
           flex items-center justify-center" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" strokeWidth="2"
+          <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-400')} strokeWidth="2"
             strokeLinecap="round" strokeLinejoin="round" className="w-7 h-7">
             <line x1="1" y1="1" x2="23" y2="23"/>
             <path d="M16.72 11.06A10.94 10.94 0 0119 12.55M5 12.55a10.94 10.94 0 015.17-2.39M10.71 5.05A16 16 0 0122.58 9M1.42 9a15.91 15.91 0 014.7-2.88M8.53 16.11a6 6 0 016.95 0"/>
@@ -25,8 +27,8 @@ export default function OfflinePage() {
         </div>
 
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">You&rsquo;re offline</h1>
-          <p className="mt-2 text-sm text-gray-500 leading-relaxed">
+          <h1 className="text-2xl font-bold tracking-tight text-ink">You&rsquo;re offline</h1>
+          <p className="mt-2 text-sm text-ink-500 leading-relaxed">
             SafePune needs a connection for scores, maps and routes. In an emergency,
             calling 112 still works without mobile data.
           </p>
@@ -35,8 +37,8 @@ export default function OfflinePage() {
         <a
           href="tel:112"
           className="w-full h-12 rounded-2xl font-semibold text-sm flex items-center justify-center gap-2
-            bg-red-600 hover:bg-red-500 text-white
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+            bg-danger-600 hover:bg-danger-500 text-on-accent
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-danger-400"
           aria-label="Call 112, India emergency number"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
@@ -49,9 +51,9 @@ export default function OfflinePage() {
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="w-full h-12 rounded-2xl font-semibold text-sm border border-white/10
-            text-gray-200 hover:border-white/25 bg-white/[0.04]
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+          className="w-full h-12 rounded-2xl font-semibold text-sm border border-line/10
+            text-ink-200 hover:border-line/25 bg-overlay/[0.04]
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
         >
           Retry
         </button>

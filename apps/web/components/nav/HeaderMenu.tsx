@@ -2,7 +2,7 @@
  * SafePune — HeaderMenu
  * FILE: apps/web/components/nav/HeaderMenu.tsx
  *
- * Small dropdown for the landing page header (account menu, mobile nav).
+ * Small dropdown for page headers (account menu, mobile nav, theme).
  * Closes on outside click, Escape and Tab; arrow keys, Home and End move
  * between items. Opaque on purpose: no blur, no transparency.
  */
@@ -28,12 +28,14 @@ interface HeaderMenuProps {
   /** Read-only block above the items. */
   header?:          ReactNode;
   items:            HeaderMenuItem[];
+  /** More menu items below a line (<ThemeToggle variant="menu">). */
+  footer?:          ReactNode;
 }
 
-const ITEM_CLASS = `block w-full text-left px-4 py-2.5 text-sm text-[#E8EDF8]
-  hover:bg-[#1E2D4D] focus:bg-[#1E2D4D] focus:outline-none`;
+const ITEM_CLASS = `block w-full text-left px-4 py-2.5 text-sm text-site-fg
+  hover:bg-site-hover focus:bg-site-hover focus:outline-none`;
 
-export default function HeaderMenu({ label, children, buttonClassName = '', header, items }: HeaderMenuProps) {
+export default function HeaderMenu({ label, children, buttonClassName = '', header, items, footer }: HeaderMenuProps) {
   const [open, setOpen] = useState(false);
   const rootRef   = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -42,7 +44,7 @@ export default function HeaderMenu({ label, children, buttonClassName = '', head
 
   /** Items hidden at this screen size are skipped. */
   const visibleItems = () =>
-    Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])
+    Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])
       .filter((el) => el.offsetParent !== null);
 
   useEffect(() => {
@@ -88,7 +90,7 @@ export default function HeaderMenu({ label, children, buttonClassName = '', head
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((o) => !o)}
-        className={`focus:outline-none focus-visible:ring-2 focus-visible:ring-[#A68DFE] ${buttonClassName}`}
+        className={`focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-soft ${buttonClassName}`}
       >
         {children}
       </button>
@@ -97,9 +99,9 @@ export default function HeaderMenu({ label, children, buttonClassName = '', head
         <div
           ref={menuRef}
           className="absolute right-0 top-full mt-2 w-60 overflow-hidden rounded-xl
-            border border-[#1E2D4D] bg-[#111A30] shadow-2xl"
+            border border-site-line bg-site-card shadow-2xl"
         >
-          {header && <div className="border-b border-[#1E2D4D] px-4 py-3">{header}</div>}
+          {header && <div className="border-b border-site-line px-4 py-3">{header}</div>}
           <div id={menuId} role="menu" aria-label={label} className="py-1">
             {items.map(({ label: text, href, onSelect, className = '' }) => href ? (
               <a key={text} role="menuitem" tabIndex={-1} href={href} className={`${ITEM_CLASS} ${className}`}>{text}</a>
@@ -109,6 +111,9 @@ export default function HeaderMenu({ label, children, buttonClassName = '', head
                 {text}
               </button>
             ))}
+            {footer && (
+              <div className={`px-3 py-2 ${items.length ? 'mt-1 border-t border-site-line pt-3' : ''}`} role="none" data-theme-ui>{footer}</div>
+            )}
           </div>
         </div>
       )}

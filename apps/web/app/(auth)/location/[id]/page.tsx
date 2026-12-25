@@ -18,6 +18,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useQuery }              from '@tanstack/react-query';
 import { apiGet, getApiErrorMessage } from '@/lib/api-client';
 import { useHideMapControls } from '@/hooks/useHideMapControls';
+import { cssColor, fillColor, withAlpha } from '@/lib/theme';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — TYPES
@@ -85,10 +86,9 @@ type TimeHour = 9 | 14 | 18 | 22;
 // ─────────────────────────────────────────────────────────────────────────────
 
 function scoreToColor(score: number): string {
-  if (score >= 81) return '#7ECBA1';
-  if (score >= 61) return '#7ECBA1';
-  if (score >= 31) return '#F4A642';
-  return '#E05C5C';
+  if (score >= 61) return cssColor('good');
+  if (score >= 31) return cssColor('fair');
+  return cssColor('bad');
 }
 
 function scoreToCategory(score: number): string {
@@ -99,9 +99,7 @@ function scoreToCategory(score: number): string {
 }
 
 function scoreToGlow(score: number): string {
-  if (score >= 61) return 'rgba(126,203,161,0.2)';
-  if (score >= 31) return 'rgba(244,166,66,0.2)';
-  return 'rgba(224,92,92,0.2)';
+  return withAlpha(scoreToColor(score), 0.2);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -144,14 +142,14 @@ function ScoreRing({ score, size = 140 }: { score: number; size?: number }) {
         <circle
           cx={size / 2} cy={size / 2} r={r}
           fill="none"
-          stroke="rgba(255,255,255,0.06)"
+          stroke={withAlpha(cssColor('overlay'), 0.06)}
           strokeWidth="8"
         />
         {/* Fill */}
         <circle
           cx={size / 2} cy={size / 2} r={r}
           fill="none"
-          stroke={color}
+          stroke={fillColor(color)}
           strokeWidth="8"
           strokeLinecap="round"
           strokeDasharray={circ}
@@ -170,7 +168,7 @@ function ScoreRing({ score, size = 140 }: { score: number; size?: number }) {
         >
           {Math.round(displayed)}
         </span>
-        <span className="text-gray-600 mt-1" style={{ fontSize: size * 0.08 }}>
+        <span className="text-ink-600 mt-1" style={{ fontSize: size * 0.08 }}>
           / 100
         </span>
       </div>
@@ -208,17 +206,17 @@ function FactorBar({
   return (
     <div ref={ref} className="flex items-center gap-3">
       {/* Label */}
-      <span className="text-xs text-gray-500 w-24 flex-shrink-0 capitalize">
+      <span className="text-xs text-ink-500 w-24 flex-shrink-0 capitalize">
         {label.replace(/([A-Z])/g, ' $1').trim()}
       </span>
 
       {/* Bar */}
-      <div className="flex-1 h-1.5 bg-white/[0.05] rounded-full overflow-hidden">
+      <div className="flex-1 h-1.5 bg-overlay/[0.05] rounded-full overflow-hidden">
         <div
           className="h-full rounded-full"
           style={{
             width: `${width}%`,
-            background: color,
+            background: fillColor(color),
             transition: 'width 1s cubic-bezier(.4,0,.2,1)',
           }}
         />
@@ -232,7 +230,7 @@ function FactorBar({
         >
           {value}
         </span>
-        <span className="text-[10px] text-gray-700 w-8 text-right">
+        <span className="text-[10px] text-ink-700 w-8 text-right">
           ×{weight.toFixed(2)}
         </span>
       </div>
@@ -258,17 +256,17 @@ const TIME_OPTIONS: { hour: TimeHour; label: string; icon: string }[] = [
 function DetailSkeleton() {
   return (
     <div className="flex flex-col gap-4 animate-pulse p-4">
-      <div className="h-8 bg-white/[0.05] rounded-xl w-3/4" />
+      <div className="h-8 bg-overlay/[0.05] rounded-xl w-3/4" />
       <div className="flex gap-4 items-center">
-        <div className="w-36 h-36 rounded-full bg-white/[0.05] flex-shrink-0" />
+        <div className="w-36 h-36 rounded-full bg-overlay/[0.05] flex-shrink-0" />
         <div className="flex-1 flex flex-col gap-3">
-          <div className="h-4 bg-white/[0.05] rounded-lg w-full" />
-          <div className="h-4 bg-white/[0.05] rounded-lg w-3/4" />
-          <div className="h-6 bg-white/[0.05] rounded-xl w-1/2" />
+          <div className="h-4 bg-overlay/[0.05] rounded-lg w-full" />
+          <div className="h-4 bg-overlay/[0.05] rounded-lg w-3/4" />
+          <div className="h-6 bg-overlay/[0.05] rounded-xl w-1/2" />
         </div>
       </div>
       {[1, 2, 3, 4, 5].map((i) => (
-        <div key={i} className="h-4 bg-white/[0.05] rounded-lg w-full" />
+        <div key={i} className="h-4 bg-overlay/[0.05] rounded-lg w-full" />
       ))}
     </div>
   );
@@ -321,7 +319,7 @@ export default function LocationDetailPage() {
   });
 
   const detail  = data;
-  const color   = detail ? scoreToColor(detail.score) : '#6B7280';
+  const color   = detail ? scoreToColor(detail.score) : cssColor('ink-500');
   const factors = detail?.factors ?? [];
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -330,18 +328,18 @@ export default function LocationDetailPage() {
 
   return (
     <div
-      className="pointer-events-auto absolute inset-0 bg-[#0E1117] overflow-y-auto md:px-24"
+      className="pointer-events-auto absolute inset-0 bg-canvas overflow-y-auto md:px-24"
       style={{ paddingBottom: 'calc(var(--nav-h) + var(--fab-room) + 16px)' }}
     >
       {/* ── Header ─────────────────────────────────────────────────────── */}
-      <div className="flex items-center gap-3 p-4 border-b border-white/[0.06] sticky top-0 bg-[#0E1117]/95 backdrop-blur-md z-10">
+      <div className="flex items-center gap-3 p-4 border-b border-line/[0.06] sticky top-0 bg-canvas/95 backdrop-blur-md z-10">
         <button
           onClick={() => router.back()}
           aria-label="Go back"
-          className="w-9 h-9 rounded-xl bg-white/[0.05] border border-white/10
-            flex items-center justify-center text-gray-400
-            hover:text-white transition-colors flex-shrink-0
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+          className="w-9 h-9 rounded-xl bg-overlay/[0.05] border border-line/10
+            flex items-center justify-center text-ink-400
+            hover:text-ink transition-colors flex-shrink-0
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
@@ -351,11 +349,11 @@ export default function LocationDetailPage() {
         </button>
 
         <div className="flex-1 min-w-0">
-          <h1 className="text-base font-semibold text-white truncate">
+          <h1 className="text-base font-semibold text-ink truncate">
             {detail?.name ?? 'Loading…'}
           </h1>
           {detail?.wardName && (
-            <p className="text-xs text-gray-500">{detail.wardName}</p>
+            <p className="text-xs text-ink-500">{detail.wardName}</p>
           )}
         </div>
 
@@ -366,9 +364,9 @@ export default function LocationDetailPage() {
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Open in Google Maps"
-            className="w-9 h-9 rounded-xl bg-white/[0.05] border border-white/10
-              flex items-center justify-center text-gray-400
-              hover:text-violet-400 hover:border-violet-500/40 transition-all"
+            className="w-9 h-9 rounded-xl bg-overlay/[0.05] border border-line/10
+              flex items-center justify-center text-ink-400
+              hover:text-accent-400 hover:border-accent-500/40 transition-all"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
@@ -385,9 +383,9 @@ export default function LocationDetailPage() {
       {/* ── Error ───────────────────────────────────────────────────────── */}
       {isError && (
         <div className="flex flex-col items-center justify-center gap-4 p-8">
-          <div className="w-12 h-12 rounded-full bg-red-500/10 border border-red-500/20
+          <div className="w-12 h-12 rounded-full bg-danger-500/10 border border-danger-500/20
             flex items-center justify-center">
-            <svg viewBox="0 0 24 24" fill="none" stroke="#E05C5C"
+            <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('bad')}
               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
               className="w-5 h-5" aria-hidden="true">
               <circle cx="12" cy="12" r="10"/>
@@ -396,15 +394,15 @@ export default function LocationDetailPage() {
             </svg>
           </div>
           <div className="text-center">
-            <p className="text-sm font-medium text-white mb-1">Failed to load</p>
-            <p className="text-xs text-gray-500 max-w-xs">
+            <p className="text-sm font-medium text-ink mb-1">Failed to load</p>
+            <p className="text-xs text-ink-500 max-w-xs">
               {getApiErrorMessage(error)}
             </p>
           </div>
           <button
             onClick={() => router.back()}
-            className="px-4 py-2 rounded-xl bg-white/[0.05] border border-white/10
-              text-sm text-gray-400 hover:text-white transition-colors"
+            className="px-4 py-2 rounded-xl bg-overlay/[0.05] border border-line/10
+              text-sm text-ink-400 hover:text-ink transition-colors"
           >
             Go back
           </button>
@@ -416,7 +414,7 @@ export default function LocationDetailPage() {
         <div className="flex flex-col gap-0">
 
           {/* Score hero */}
-          <div className="flex items-center gap-5 p-5 border-b border-white/[0.06]">
+          <div className="flex items-center gap-5 p-5 border-b border-line/[0.06]">
             <ScoreRing score={detail.score} size={120} />
 
             <div className="flex-1 min-w-0">
@@ -426,31 +424,31 @@ export default function LocationDetailPage() {
                   rounded-full border mb-3"
                 style={{
                   color,
-                  borderColor: `${color}40`,
-                  background:  `${color}12`,
+                  borderColor: withAlpha(color, 0.251),
+                  background:  withAlpha(color, 0.071),
                 }}
               >
                 {scoreToCategory(detail.score)}
               </span>
 
               {/* Advice */}
-              <p className="text-xs text-gray-500 leading-relaxed mb-3">
+              <p className="text-xs text-ink-500 leading-relaxed mb-3">
                 {detail.advice}
               </p>
 
               {/* Meta row */}
               <div className="flex items-center gap-3 flex-wrap">
-                <span className="text-[10px] font-mono text-gray-700 bg-white/[0.04]
-                  px-2 py-0.5 rounded-md border border-white/[0.06]">
+                <span className="text-[10px] font-mono text-ink-700 bg-overlay/[0.04]
+                  px-2 py-0.5 rounded-md border border-line/[0.06]">
                   {detail.timeWindow} weights
                 </span>
-                <span className="text-[10px] font-mono text-gray-700 bg-white/[0.04]
-                  px-2 py-0.5 rounded-md border border-white/[0.06]">
+                <span className="text-[10px] font-mono text-ink-700 bg-overlay/[0.04]
+                  px-2 py-0.5 rounded-md border border-line/[0.06]">
                   ×{detail.timeMultiplier} multiplier
                 </span>
                 {detail.isNight && (
-                  <span className="text-[10px] font-mono text-amber-600 bg-amber-500/10
-                    px-2 py-0.5 rounded-md border border-amber-500/20">
+                  <span className="text-[10px] font-mono text-warn-600 bg-warn-500/10
+                    px-2 py-0.5 rounded-md border border-warn-500/20">
                     Night mode
                   </span>
                 )}
@@ -459,8 +457,8 @@ export default function LocationDetailPage() {
           </div>
 
           {/* Time of day toggle */}
-          <div className="p-4 border-b border-white/[0.06]">
-            <p className="text-[10px] font-medium text-gray-600 uppercase tracking-widest mb-3">
+          <div className="p-4 border-b border-line/[0.06]">
+            <p className="text-[10px] font-medium text-ink-600 uppercase tracking-widest mb-3">
               Score by time of day
             </p>
             <div
@@ -475,10 +473,10 @@ export default function LocationDetailPage() {
                   aria-pressed={selectedHour === opt.hour}
                   className={`flex flex-col items-center gap-1 py-2.5 rounded-xl
                     text-xs font-medium border transition-all
-                    focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500
                     ${selectedHour === opt.hour
-                      ? 'bg-violet-600/15 border-violet-500/50 text-violet-300'
-                      : 'bg-white/[0.03] border-white/[0.06] text-gray-600 hover:border-white/20'}`}
+                      ? 'bg-accent-600/15 border-accent-500/50 text-accent-300'
+                      : 'bg-overlay/[0.03] border-line/[0.06] text-ink-600 hover:border-line/20'}`}
                 >
                   <span className="text-base" aria-hidden="true">{opt.icon}</span>
                   {opt.label}
@@ -489,18 +487,18 @@ export default function LocationDetailPage() {
 
           {/* Factor breakdown */}
           {factors.length > 0 && (
-            <div className="p-4 border-b border-white/[0.06]">
-              <p className="text-[10px] font-medium text-gray-600 uppercase tracking-widest mb-4">
+            <div className="p-4 border-b border-line/[0.06]">
+              <p className="text-[10px] font-medium text-ink-600 uppercase tracking-widest mb-4">
                 Factor breakdown
               </p>
               <div className="flex flex-col gap-3.5">
                 {/* Column headers */}
                 <div className="flex items-center gap-3 mb-1">
-                  <span className="text-[9px] text-gray-700 w-24 flex-shrink-0">Factor</span>
-                  <span className="flex-1 text-[9px] text-gray-700">Score</span>
+                  <span className="text-[9px] text-ink-700 w-24 flex-shrink-0">Factor</span>
+                  <span className="flex-1 text-[9px] text-ink-700">Score</span>
                   <div className="flex gap-2 flex-shrink-0">
-                    <span className="text-[9px] text-gray-700 w-6 text-right">Val</span>
-                    <span className="text-[9px] text-gray-700 w-8 text-right">Wt</span>
+                    <span className="text-[9px] text-ink-700 w-6 text-right">Val</span>
+                    <span className="text-[9px] text-ink-700 w-8 text-right">Wt</span>
                   </div>
                 </div>
 
@@ -518,7 +516,7 @@ export default function LocationDetailPage() {
               </div>
 
               {/* Legend */}
-              <p className="text-[10px] text-gray-700 mt-4 leading-relaxed">
+              <p className="text-[10px] text-ink-700 mt-4 leading-relaxed">
                 Val = normalised factor score (0–100). Wt = weight in today's scoring formula.
                 Night weights differ from day weights.
               </p>
@@ -527,8 +525,8 @@ export default function LocationDetailPage() {
 
           {/* Safer alternatives */}
           {(altsData?.alternatives?.length ?? 0) > 0 && (
-            <div className="p-4 border-b border-white/[0.06]">
-              <p className="text-[10px] font-medium text-gray-600 uppercase tracking-widest mb-3">
+            <div className="p-4 border-b border-line/[0.06]">
+              <p className="text-[10px] font-medium text-ink-600 uppercase tracking-widest mb-3">
                 Safer nearby alternatives
               </p>
               <div className="flex flex-col gap-2">
@@ -537,9 +535,9 @@ export default function LocationDetailPage() {
                     key={alt.locationId}
                     onClick={() => router.push(`/location/${alt.locationId}`)}
                     className="flex items-center gap-3 p-3 rounded-xl
-                      bg-white/[0.03] border border-white/[0.06]
-                      hover:border-white/20 transition-all text-left
-                      focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+                      bg-overlay/[0.03] border border-line/[0.06]
+                      hover:border-line/20 transition-all text-left
+                      focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
                     aria-label={`View ${alt.name} — score ${alt.score}`}
                   >
                     {/* Mini score ring */}
@@ -548,7 +546,7 @@ export default function LocationDetailPage() {
                         border-2 flex-shrink-0"
                       style={{
                         borderColor: scoreToColor(alt.score),
-                        background:  `${scoreToColor(alt.score)}12`,
+                        background:  withAlpha(scoreToColor(alt.score), 0.071),
                       }}
                       aria-hidden="true"
                     >
@@ -561,11 +559,11 @@ export default function LocationDetailPage() {
                     </div>
 
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-white truncate">
+                      <p className="text-sm font-medium text-ink truncate">
                         {alt.name}
                       </p>
                       {alt.wardName && (
-                        <p className="text-xs text-gray-500">{alt.wardName}</p>
+                        <p className="text-xs text-ink-500">{alt.wardName}</p>
                       )}
                     </div>
 
@@ -576,12 +574,12 @@ export default function LocationDetailPage() {
                       >
                         {scoreToCategory(alt.score)}
                       </p>
-                      <p className="text-[10px] text-gray-600">
+                      <p className="text-[10px] text-ink-600">
                         {alt.distanceM < 1000 ? `${alt.distanceM} m` : `${alt.distanceKm} km`} away
                       </p>
                     </div>
 
-                    <svg viewBox="0 0 24 24" fill="none" stroke="#374151"
+                    <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-700')}
                       strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
                       className="w-4 h-4 flex-shrink-0" aria-hidden="true">
                       <polyline points="9 18 15 12 9 6"/>
@@ -598,8 +596,8 @@ export default function LocationDetailPage() {
               onClick={() => router.push(`/routes?destination=${detail.lat},${detail.lng}`)}
               className="w-full h-12 rounded-2xl font-semibold text-sm
                 flex items-center justify-center gap-2
-                bg-violet-600 hover:bg-violet-500 text-white transition-colors
-                focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+                bg-accent-600 hover:bg-accent-500 text-on-accent transition-colors
+                focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
               aria-label={`Plan a safe route to ${detail.name}`}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -616,9 +614,9 @@ export default function LocationDetailPage() {
               }
               className="w-full h-11 rounded-2xl text-sm font-medium
                 flex items-center justify-center gap-2
-                bg-white/[0.04] border border-white/10 text-gray-400
-                hover:border-white/20 hover:text-gray-300 transition-all
-                focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+                bg-overlay/[0.04] border border-line/10 text-ink-400
+                hover:border-line/20 hover:text-ink-300 transition-all
+                focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
               aria-label={`Report an incident at ${detail.name}`}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -634,7 +632,7 @@ export default function LocationDetailPage() {
 
           {/* Last updated */}
           {detail.validUntil && (
-            <p className="text-[10px] text-center text-gray-700 pb-4">
+            <p className="text-[10px] text-center text-ink-700 pb-4">
               Score valid until{' '}
               {new Date(detail.validUntil).toLocaleTimeString('en-IN', {
                 hour:   '2-digit',

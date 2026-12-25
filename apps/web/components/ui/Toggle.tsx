@@ -21,7 +21,7 @@ interface ToggleProps {
 export default function Toggle({ checked, onChange, labelledBy, statusLabel }: ToggleProps) {
   return (
     <div className="flex items-center gap-2.5 flex-shrink-0">
-      <span className="text-xs text-gray-400 whitespace-nowrap" role="status" aria-live="polite">
+      <span className="text-xs text-ink-400 whitespace-nowrap" role="status" aria-live="polite">
         {`${statusLabel}: ${checked ? 'on' : 'off'}`}
       </span>
       <button
@@ -31,12 +31,12 @@ export default function Toggle({ checked, onChange, labelledBy, statusLabel }: T
         aria-labelledby={labelledBy}
         onClick={() => onChange(!checked)}
         className={`relative w-11 h-6 rounded-full transition-colors flex-shrink-0
-          focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400
-          focus-visible:ring-offset-2 focus-visible:ring-offset-[#0E1117]
-          ${checked ? 'bg-violet-600' : 'bg-gray-600'}`}
+          focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-400
+          focus-visible:ring-offset-2 focus-visible:ring-offset-canvas
+          ${checked ? 'bg-accent-600' : 'bg-track'}`}
       >
         <span
-          className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow
+          className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-on-accent shadow
             transition-transform duration-200
             ${checked ? 'translate-x-5' : 'translate-x-0'}`}
           aria-hidden="true"

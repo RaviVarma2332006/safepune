@@ -32,6 +32,7 @@ import {
   coordsText, fallbackName, inPune, makePlace, placeFromParams, placeToQuery, type ChosenPlace,
 } from '@/lib/report-place';
 import { createReport, REPORT_TYPES, type ReportType } from '@/lib/reports-api';
+import { cssColor } from '@/lib/theme';
 import { useAuthStore } from '@/stores/auth-store';
 
 const SEVERITY_LABELS: Record<number, string> = {
@@ -80,13 +81,13 @@ function readDraft(): Draft | null {
   }
 }
 
-const fieldClass = `w-full h-11 rounded-xl bg-[#161B25] border border-white/10
-  px-4 text-sm text-gray-100 placeholder:text-gray-600 outline-none
-  focus:border-violet-500/60 focus:ring-1 focus:ring-violet-500/30 transition-all`;
+const fieldClass = `w-full h-11 rounded-xl bg-surface border border-line/10
+  px-4 text-sm text-ink-100 placeholder:text-ink-600 outline-none
+  focus:border-accent-500/60 focus:ring-1 focus:ring-accent-500/30 transition-all`;
 
 function FieldError({ msg, id }: { msg?: string; id?: string }) {
   if (!msg) return null;
-  return <p id={id} className="text-xs text-red-400 mt-1.5" role="alert">{msg}</p>;
+  return <p id={id} className="text-xs text-danger-400 mt-1.5" role="alert">{msg}</p>;
 }
 
 function Spinner({ className = 'w-4 h-4' }: { className?: string }) {
@@ -177,27 +178,27 @@ function LocationPicker({
 
   return (
     <div>
-      <label htmlFor="place-search" className="block text-xs font-medium text-gray-500 uppercase tracking-widest mb-2">
-        Location <span className="text-red-500">*</span>
+      <label htmlFor="place-search" className="block text-xs font-medium text-ink-500 uppercase tracking-widest mb-2">
+        Location <span className="text-danger-label">*</span>
       </label>
 
       {place && (
-        <div className="flex items-start gap-3 p-3 mb-2 rounded-xl bg-violet-600/10 border border-violet-500/30">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#B5A8FF" strokeWidth="2" strokeLinecap="round"
+        <div className="flex items-start gap-3 p-3 mb-2 rounded-xl bg-accent-600/10 border border-accent-500/30">
+          <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('accent-pale')} strokeWidth="2" strokeLinecap="round"
             strokeLinejoin="round" className="w-4 h-4 mt-0.5 flex-shrink-0" aria-hidden="true">
             <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/><circle cx="12" cy="10" r="3"/>
           </svg>
           <div className="flex-1 min-w-0">
-            <p className="text-sm text-gray-100 truncate" data-testid="chosen-place">
+            <p className="text-sm text-ink-100 truncate" data-testid="chosen-place">
               {place.name ?? 'Finding the place name…'}
             </p>
-            <p className="text-[11px] text-gray-500 mt-0.5">
+            <p className="text-[11px] text-ink-500 mt-0.5">
               <span data-testid="chosen-coords">{coordsText(place)}</span> ·{' '}
               {place.source === 'gps' ? 'your location' : place.source === 'map' ? 'from the map' : 'search'}
             </p>
           </div>
           <button type="button" onClick={() => { focusPicker.current = true; onChange(null); }}
-            className="text-xs text-gray-400 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 rounded">
+            className="text-xs text-ink-400 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 rounded">
             Change
           </button>
         </div>
@@ -210,9 +211,9 @@ function LocationPicker({
             type="button"
             onClick={useGps}
             disabled={locating}
-            className="w-full h-11 mb-2 rounded-xl bg-white/[0.04] border border-white/10 text-sm text-gray-200
-              flex items-center justify-center gap-2 hover:border-violet-500/40 transition-colors
-              focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 disabled:opacity-60"
+            className="w-full h-11 mb-2 rounded-xl bg-overlay/[0.04] border border-line/10 text-sm text-ink-200
+              flex items-center justify-center gap-2 hover:border-accent-500/40 transition-colors
+              focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 disabled:opacity-60"
           >
             {locating ? <Spinner /> : (
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="w-4 h-4" aria-hidden="true">
@@ -221,7 +222,7 @@ function LocationPicker({
             )}
             {locating ? 'Getting your location…' : 'Use my current location'}
           </button>
-          {gpsError && <p className="text-xs text-amber-400 mb-2" role="alert">{gpsError}</p>}
+          {gpsError && <p className="text-xs text-warn-400 mb-2" role="alert">{gpsError}</p>}
 
           <div className="relative">
             <input
@@ -236,26 +237,26 @@ function LocationPicker({
               className={fieldClass}
             />
             {showList && (
-              <ul className="mt-1 rounded-xl bg-[#161B25] border border-white/10 overflow-hidden" role="listbox"
+              <ul className="mt-1 rounded-xl bg-surface border border-line/10 overflow-hidden" role="listbox"
                 aria-label="Search results" aria-live="polite">
                 {search.status === 'searching' && search.results.length === 0 && (
-                  <li className="px-4 py-3 text-xs text-gray-500 flex items-center gap-2"><Spinner className="w-3 h-3" /> Searching…</li>
+                  <li className="px-4 py-3 text-xs text-ink-500 flex items-center gap-2"><Spinner className="w-3 h-3" /> Searching…</li>
                 )}
                 {search.status === 'error' && (
-                  <li className="px-4 py-3 text-xs text-red-400 flex items-center justify-between gap-2">
+                  <li className="px-4 py-3 text-xs text-danger-400 flex items-center justify-between gap-2">
                     <span>{describeMapsError(search.error, 'search')}</span>
-                    <button type="button" onClick={search.retry} className="text-violet-300 underline">Retry</button>
+                    <button type="button" onClick={search.retry} className="text-accent-300 underline">Retry</button>
                   </li>
                 )}
                 {search.status === 'done' && search.results.length === 0 && (
-                  <li className="px-4 py-3 text-xs text-gray-500">No places found in Pune</li>
+                  <li className="px-4 py-3 text-xs text-ink-500">No places found in Pune</li>
                 )}
                 {search.results.map((r) => (
                   <li key={r.placeId}>
                     <button type="button" role="option" aria-selected={false} onClick={() => pick(r)}
-                      className="w-full text-left px-4 py-2.5 hover:bg-white/[0.05] focus:bg-white/[0.05] outline-none">
-                      <span className="block text-sm text-gray-100 truncate">{r.name}</span>
-                      {r.secondaryText && <span className="block text-[11px] text-gray-500 truncate">{r.secondaryText}</span>}
+                      className="w-full text-left px-4 py-2.5 hover:bg-overlay/[0.05] focus:bg-overlay/[0.05] outline-none">
+                      <span className="block text-sm text-ink-100 truncate">{r.name}</span>
+                      {r.secondaryText && <span className="block text-[11px] text-ink-500 truncate">{r.secondaryText}</span>}
                     </button>
                   </li>
                 ))}
@@ -414,11 +415,11 @@ function ReportPageContent() {
   if (submitted) {
     const mapHref = `/dashboard?lat=${submitted.lat}&lng=${submitted.lng}${submitted.name ? `&locationName=${encodeURIComponent(submitted.name)}` : ''}`;
     return (
-      <div className="pointer-events-auto absolute inset-0 bg-[#0E1117]/95
+      <div className="pointer-events-auto absolute inset-0 bg-canvas/95
         flex flex-col items-center justify-center gap-6 p-6" role="status">
-        <div className="w-20 h-20 rounded-full bg-teal-500/10 border border-teal-500/20
+        <div className="w-20 h-20 rounded-full bg-ok-500/10 border border-ok-500/20
           flex items-center justify-center">
-          <svg viewBox="0 0 24 24" fill="none" stroke="#7ECBA1"
+          <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('good')}
             strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
             className="w-9 h-9" aria-hidden="true">
             <path d="M22 11.08V12a10 10 0 11-5.93-9.14"/>
@@ -426,17 +427,17 @@ function ReportPageContent() {
           </svg>
         </div>
         <div className="text-center">
-          <h2 className="text-xl font-bold text-white mb-2">Report submitted</h2>
-          <p className="text-sm text-gray-500 leading-relaxed max-w-xs">
+          <h2 className="text-xl font-bold text-ink mb-2">Report submitted</h2>
+          <p className="text-sm text-ink-500 leading-relaxed max-w-xs">
             Thank you. Your report helps keep Pune safer. It appears
             in the public feed without your name, and is waiting for review.
           </p>
         </div>
         <Link
           href={mapHref}
-          className="px-6 py-3 rounded-2xl bg-violet-600 hover:bg-violet-500
-            text-white text-sm font-medium transition-colors
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+          className="px-6 py-3 rounded-2xl bg-accent-600 hover:bg-accent-500
+            text-on-accent text-sm font-medium transition-colors
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
         >
           Back to the map
         </Link>
@@ -445,19 +446,19 @@ function ReportPageContent() {
   }
 
   return (
-    <div className="pointer-events-auto absolute inset-0 bg-[#0E1117]
+    <div className="pointer-events-auto absolute inset-0 bg-canvas
       overflow-y-auto flex flex-col md:px-24"
       style={{ paddingBottom: 'calc(var(--nav-h) + var(--fab-room) + 32px)' }}>
 
       {/* Header */}
-      <div className="flex items-center gap-3 p-4 border-b border-white/[0.06]">
+      <div className="flex items-center gap-3 p-4 border-b border-line/[0.06]">
         <button
           onClick={() => router.back()}
           aria-label="Go back"
-          className="w-9 h-9 rounded-xl bg-white/[0.05] border border-white/10
-            flex items-center justify-center text-gray-400
-            hover:text-white transition-colors
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+          className="w-9 h-9 rounded-xl bg-overlay/[0.05] border border-line/10
+            flex items-center justify-center text-ink-400
+            hover:text-ink transition-colors
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
@@ -466,13 +467,13 @@ function ReportPageContent() {
           </svg>
         </button>
         <div>
-          <h1 className="text-base font-semibold text-white">Report an incident</h1>
-          <p className="text-xs text-gray-500">Reports are anonymous by default</p>
+          <h1 className="text-base font-semibold text-ink">Report an incident</h1>
+          <p className="text-xs text-ink-500">Reports are anonymous by default</p>
         </div>
       </div>
 
       {authChecked && !isAuthenticated && (
-        <p className="mx-4 mt-4 px-4 py-3 rounded-xl bg-white/[0.03] border border-white/[0.06] text-xs text-gray-400">
+        <p className="mx-4 mt-4 px-4 py-3 rounded-xl bg-overlay/[0.03] border border-line/[0.06] text-xs text-ink-400">
           You can fill this in now. You’ll be asked to log in when you submit; your report is kept.
         </p>
       )}
@@ -481,8 +482,8 @@ function ReportPageContent() {
 
         {/* Incident type */}
         <div>
-          <p className="block text-xs font-medium text-gray-500 uppercase tracking-widest mb-3" id="type-label">
-            Type of incident <span className="text-red-500">*</span>
+          <p className="block text-xs font-medium text-ink-500 uppercase tracking-widest mb-3" id="type-label">
+            Type of incident <span className="text-danger-label">*</span>
           </p>
           <div className="grid grid-cols-3 gap-2" role="group" aria-labelledby="type-label">
             {REPORT_TYPES.map((t) => (
@@ -493,10 +494,10 @@ function ReportPageContent() {
                 aria-pressed={type === t.id}
                 className={`flex flex-col items-center gap-1.5 p-3 rounded-2xl
                   border text-xs font-medium transition-all
-                  focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
+                  focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500
                   ${type === t.id
-                    ? 'bg-violet-600/15 border-violet-500/50 text-violet-300'
-                    : 'bg-white/[0.03] border-white/10 text-gray-500 hover:border-white/20'}`}
+                    ? 'bg-accent-600/15 border-accent-500/50 text-accent-300'
+                    : 'bg-overlay/[0.03] border-line/10 text-ink-500 hover:border-line/20'}`}
               >
                 <span className="text-xl" aria-hidden="true">{t.emoji}</span>
                 {t.label}
@@ -515,8 +516,8 @@ function ReportPageContent() {
 
         {/* When */}
         <div>
-          <label htmlFor="occurred-at" className="block text-xs font-medium text-gray-500 uppercase tracking-widest mb-2">
-            When did it happen? <span className="text-red-500">*</span>
+          <label htmlFor="occurred-at" className="block text-xs font-medium text-ink-500 uppercase tracking-widest mb-2">
+            When did it happen? <span className="text-danger-label">*</span>
           </label>
           <input
             id="occurred-at"
@@ -524,7 +525,7 @@ function ReportPageContent() {
             value={when}
             max={maxWhen}
             onChange={(e) => setWhen(e.target.value)}
-            className={`${fieldClass} [color-scheme:dark]`}
+            className={fieldClass}
           />
           <FieldError msg={fieldErrors.occurred_at} />
         </div>
@@ -532,10 +533,10 @@ function ReportPageContent() {
         {/* Severity */}
         <div>
           <div className="flex items-center justify-between mb-3">
-            <label htmlFor="severity" className="text-xs font-medium text-gray-500 uppercase tracking-widest">
+            <label htmlFor="severity" className="text-xs font-medium text-ink-500 uppercase tracking-widest">
               Severity
             </label>
-            <span className="text-xs font-medium text-violet-400">
+            <span className="text-xs font-medium text-accent-400">
               {severity} — {SEVERITY_LABELS[severity]}
             </span>
           </div>
@@ -546,11 +547,11 @@ function ReportPageContent() {
             value={severity}
             onChange={(e) => setSeverity(Number(e.target.value))}
             aria-valuetext={`${severity} of 5: ${SEVERITY_LABELS[severity]}`}
-            className="w-full accent-violet-500"
+            className="w-full accent-accent-500"
           />
           <div className="flex justify-between mt-1">
             {[1,2,3,4,5].map((n) => (
-              <span key={n} className="text-[10px] text-gray-700">{n}</span>
+              <span key={n} className="text-[10px] text-ink-700">{n}</span>
             ))}
           </div>
           <FieldError msg={fieldErrors.severity} />
@@ -559,7 +560,7 @@ function ReportPageContent() {
         {/* Description */}
         <div>
           <label htmlFor="description" className="block text-xs font-medium
-            text-gray-500 uppercase tracking-widest mb-2">
+            text-ink-500 uppercase tracking-widest mb-2">
             Description
           </label>
           <textarea
@@ -569,14 +570,14 @@ function ReportPageContent() {
             onChange={(e) => setDesc(e.target.value.slice(0, DESC_MAX))}
             placeholder="Describe what happened (optional but helpful). Don’t include names or phone numbers."
             maxLength={DESC_MAX}
-            className="w-full rounded-xl bg-[#161B25] border border-white/10
-              px-4 py-3 text-sm text-gray-100 placeholder:text-gray-600 outline-none
-              focus:border-violet-500/60 focus:ring-1 focus:ring-violet-500/30
+            className="w-full rounded-xl bg-surface border border-line/10
+              px-4 py-3 text-sm text-ink-100 placeholder:text-ink-600 outline-none
+              focus:border-accent-500/60 focus:ring-1 focus:ring-accent-500/30
               transition-all resize-none"
           />
           <div className="flex items-start justify-between mt-1">
             <FieldError msg={fieldErrors.description} />
-            <p className={`text-[10px] ml-auto ${desc.length > DESC_MAX * 0.9 ? 'text-amber-400' : 'text-gray-600'}`}
+            <p className={`text-[10px] ml-auto ${desc.length > DESC_MAX * 0.9 ? 'text-warn-400' : 'text-ink-600'}`}
               aria-live="polite">
               {desc.length} / {DESC_MAX}
             </p>
@@ -584,11 +585,11 @@ function ReportPageContent() {
         </div>
 
         {/* Anonymous toggle */}
-        <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06]">
+        <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-overlay/[0.03] border border-line/[0.06]">
           <div>
-            <p className="text-sm font-medium text-gray-300" id="anon-label">Submit anonymously</p>
-            <p className="text-xs text-violet-300 mt-0.5">On by default</p>
-            <p className="text-xs text-gray-400 mt-1 leading-relaxed" data-testid="anon-text">
+            <p className="text-sm font-medium text-ink-300" id="anon-label">Submit anonymously</p>
+            <p className="text-xs text-accent-300 mt-0.5">On by default</p>
+            <p className="text-xs text-ink-400 mt-1 leading-relaxed" data-testid="anon-text">
               {anonymous ? ANONYMOUS_TEXT.on : ANONYMOUS_TEXT.off}
             </p>
           </div>
@@ -596,7 +597,7 @@ function ReportPageContent() {
         </div>
 
         {formError && (
-          <p className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-sm text-red-300" role="alert">
+          <p className="px-4 py-3 rounded-xl bg-danger-500/10 border border-danger-500/20 text-sm text-danger-300" role="alert">
             {formError}
           </p>
         )}
@@ -607,12 +608,12 @@ function ReportPageContent() {
           disabled={loading}
           className={`w-full h-12 rounded-2xl font-semibold text-sm
             flex items-center justify-center gap-2 transition-all
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500
             ${(!type || !place)
-              ? 'bg-white/[0.05] border border-white/10 text-gray-500'
+              ? 'bg-overlay/[0.05] border border-line/10 text-ink-500'
               : loading
-              ? 'bg-violet-600/70 text-white/70 cursor-wait'
-              : 'bg-violet-600 hover:bg-violet-500 text-white active:scale-[0.98]'}`}
+              ? 'bg-accent-600/70 text-on-accent/70 cursor-wait'
+              : 'bg-accent-600 hover:bg-accent-500 text-on-accent active:scale-[0.98]'}`}
         >
           {loading && <Spinner />}
           {loading ? 'Submitting…' : 'Submit report'}
