@@ -24,7 +24,7 @@ Warmed route pairs (walking, pick the suggestion with exactly this name):
 
 | Time | Do this (exact clicks) | Say this | Expected on screen |
 |---|---|---|---|
-| 0:00 | Open http://localhost:3000/login. Type `9900000006`, click **Send OTP**. | "Login is by phone and a one-time code. In development the SMS is printed in the server log instead of sent." | Six OTP boxes. In the API terminal a boxed block "SMS (SMS_PROVIDER=console, not actually sent)" with a 6-digit code. |
+| 0:00 | Open http://localhost:3000/login. Type `9900000006`, click **Send OTP**. | "Login is by phone and a one-time code. In development the SMS is printed in the server log instead of sent." | Six OTP boxes. In the API terminal a bright yellow box with the banner ">>> OTP CODE <<<" and a 6-digit code. |
 | 0:30 | Type the 6 digits from the terminal. | "No passwords; the session lives in httpOnly cookies." | Redirect to the dashboard map of Pune with coloured score markers. |
 | 0:50 | Click an empty spot on the map near the city centre (Shivajinagar / Deccan). | "Tap anywhere: the safety score combines crime records, reports, police and hospital distance, lighting and the time of day." | A bottom sheet with "NN / 100", a place name, a band (Safe / Moderate / ...), "Live score" and a "Sample data" badge. |
 | 1:20 | Click the **Police** chip, then **Hospitals**. | "Every station in view, from a seeded sample set of 15 police stations and 14 hospitals, not a full directory." | Blue and red markers appear for everything in the visible map; each chip turns active and shows its count, for example "Police 7". Zoom out and the counts grow, up to 15 and 14. |

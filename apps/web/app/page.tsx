@@ -19,6 +19,7 @@
 import { useState, useEffect, useRef, FormEvent } from "react";
 
 import HeaderMenu from "@/components/nav/HeaderMenu";
+import RecentReports from "@/components/reports/RecentReports";
 import { useAuthStore, type AuthUser } from "@/stores/auth-store";
 
 // ─── Design tokens (mirrors tailwind.config.js extensions) ───────────────────
@@ -198,17 +199,6 @@ const GLOBAL_STYLES = `
   }
   .bounce { animation: bounce-down 1.6s ease-in-out infinite; }
 
-  /* Live incidents ticker */
-  @keyframes ticker {
-    0%   { transform: translateY(0); }
-    30%  { transform: translateY(0); }
-    33%  { transform: translateY(-100%); }
-    63%  { transform: translateY(-100%); }
-    66%  { transform: translateY(-200%); }
-    96%  { transform: translateY(-200%); }
-    100% { transform: translateY(-300%); }
-  }
-  .ticker-inner { animation: ticker 9s ease-in-out infinite; }
 `;
 
 // ─── SVG Icons ────────────────────────────────────────────────────────────────
@@ -349,13 +339,6 @@ const FEATURES: Array<{ icon: keyof typeof Icon; color: string; colorDim: string
 ];
 
 // Invented examples, shown under a DEMO label.
-const LIVE_INCIDENTS = [
-  { type: "Harassment", area: "FC Road",       time: "4 min ago",  dot: TOKEN.amber },
-  { type: "Theft",      area: "Budhwar Peth",  time: "11 min ago", dot: TOKEN.red },
-  { type: "Stalking",   area: "Koregaon Park", time: "22 min ago", dot: TOKEN.red },
-  { type: "Resolved",   area: "Kothrud",       time: "34 min ago", dot: TOKEN.teal },
-];
-
 // Example values, labelled as such on the page.
 const WARD_SCORES = [
   { name: "Aundh",         score: 84, color: TOKEN.teal  },
@@ -653,29 +636,19 @@ function MiniMap() {
   );
 }
 
-function LiveIncidentTicker() {
+function ReportsTicker() {
   return (
     <div
-      className="relative overflow-hidden rounded-xl px-4 py-3 flex items-center gap-3"
-      style={{ background: TOKEN.navyCard, border: `1px solid ${TOKEN.navyBorder}`, height: 44 }}
+      className="rounded-xl px-4 py-2 flex items-center gap-3"
+      style={{ background: TOKEN.navyCard, border: `1px solid ${TOKEN.navyBorder}`, minHeight: 48 }}
+      data-testid="landing-ticker"
     >
       <div className="flex items-center gap-1.5 flex-shrink-0">
         <div className="w-1.5 h-1.5 rounded-full alert-dot" style={{ background: TOKEN.red }}/>
         <span className="mono text-xs font-medium" style={{ color: TOKEN.red }}>DEMO</span>
       </div>
-      <div className="h-4 w-px" style={{ background: TOKEN.navyBorder }}/>
-      <div className="flex-1 overflow-hidden" style={{ height: 20 }}>
-        <div className="ticker-inner">
-          {[...LIVE_INCIDENTS, ...LIVE_INCIDENTS].map((inc, i) => (
-            <div key={i} className="flex items-center gap-2 text-sm" style={{ height: 20 }}>
-              <div className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ background: inc.dot }}/>
-              <span style={{ color: TOKEN.textPrimary }}>{inc.type}</span>
-              <span style={{ color: TOKEN.textSecondary }}>— {inc.area}</span>
-              <span className="mono text-xs ml-auto flex-shrink-0" style={{ color: TOKEN.textMuted }}>{inc.time}</span>
-            </div>
-          ))}
-        </div>
-      </div>
+      <div className="h-4 w-px flex-shrink-0" style={{ background: TOKEN.navyBorder }}/>
+      <RecentReports />
     </div>
   );
 }
@@ -854,9 +827,9 @@ export default function HomePage() {
             ))}
           </div>
 
-          {/* Live ticker */}
+          {/* Recent community reports */}
           <div className="fade-slide delay-5 w-full max-w-xl mb-8">
-            <LiveIncidentTicker />
+            <ReportsTicker />
           </div>
 
           {/* Scroll indicator */}

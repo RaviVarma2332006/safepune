@@ -96,7 +96,7 @@ Every URL below is the full URL the browser sends.
 | Emergency services | `components/map/EmergencyPin.tsx`, `stores/map-store.ts:493` | `EmergencyPin` is never rendered and `setEmergencyMarkers` is never called. No lookup exists. |
 | Nearest police station on the SOS screen | `stores/sos-store.ts:118,143` | `nearestPoliceStation` is never set. |
 | Search | `app/(auth)/search/page.tsx:189` | browser-side **legacy** Places `AutocompleteService` and `PlacesService`, which can't be enabled on new GCP projects (CLAUDE.md), plus `mockScore()`. |
-| Reverse geocoding | `app/(auth)/dashboard/page.tsx:76` | browser-side `google.maps.Geocoder`, falling back to `"lat, lng"`. |
+| Reverse geocoding | `app/(auth)/dashboard/page.tsx` | Was browser-side with Google. Now server-side: `GET /maps/reverse` (see D12), falling back to `"lat, lng"`. |
 
 `types/api.types.ts` declares many more shapes (score batch, crime trends, admin, moderation, contact CRUD). Apart from `RequestOtpWireResponse`, `LogoutResponse` and `SosAlertWireResponse`, **nothing imports it**: the pages declare their own local types.
 
@@ -592,6 +592,6 @@ Same response, status codes and cookies as `verify-otp`: 201 + `is_new_user: tru
 
 **Schema (migration 014).** `users.phone` is nullable. New columns `email` (lowercase CHECK) and `email_verified_at`. CHECKs `users_email_verified` (an email is always verified) and `users_has_login_method` (phone or email). The phone uniqueness and E.164 rules still apply to every non-NULL phone.
 
-**Delivery (`lib/mailer.ts`, `EMAIL_PROVIDER`).** `console` (development default) prints a boxed "EMAIL (EMAIL_PROVIDER=console, not actually sent)" block in the API terminal. `smtp` (production default; `console` is refused in production) sends with nodemailer, using `SMTP_HOST`, `SMTP_PORT` (465 = TLS, else STARTTLS), `SMTP_USER`/`SMTP_PASS` and `EMAIL_FROM`. nodemailer is loaded on first use and is not a dependency: `npm i nodemailer -w safepune-api` where smtp is used.
+**Delivery (`lib/mailer.ts`, `EMAIL_PROVIDER`).** `console` (development default) prints a bright boxed "EMAIL (EMAIL_PROVIDER=console, not actually sent)" block with the banner ">>> OTP CODE <<<" in the API terminal (`lib/console-box.ts`, shared with SMS). `smtp` (production default; `console` is refused in production) sends with nodemailer, using `SMTP_HOST`, `SMTP_PORT` (465 = TLS, else STARTTLS), `SMTP_USER`/`SMTP_PASS` and `EMAIL_FROM`. nodemailer is loaded on first use and is not a dependency: `npm i nodemailer -w safepune-api` where smtp is used.
 
 **Redis keys.** `otp:email:{h}`, `otp:attempts:email:{h}`, `otp:requests:email:{h}`, `otp:cooldown:email:{h}`, with `h = sha256(address)`, so no address appears in key names. Logs show `email: "sha256:<12 hex>"`, never the address.

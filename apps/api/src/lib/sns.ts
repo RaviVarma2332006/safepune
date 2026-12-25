@@ -11,6 +11,7 @@
  *             so development never loads it.
  */
 
+import { printConsoleBox } from '@/lib/console-box';
 import { env } from '@/lib/env';
 
 export interface SmsSender {
@@ -21,41 +22,13 @@ export interface SmsSender {
 
 const consoleSender: SmsSender = {
   async sendSms(phoneE164, message) {
-    const lines = [
-      'SMS (SMS_PROVIDER=console, not actually sent)',
-      `To:   ${phoneE164}`,
-      `Time: ${new Date().toISOString()}`,
-      '',
-      ...wrap(message, 64),
-    ];
-    const width = Math.max(...lines.map((l) => l.length));
-    const bar   = '═'.repeat(width + 2);
-    const out   = [
-      `╔${bar}╗`,
-      ...lines.map((l) => `║ ${l.padEnd(width)} ║`),
-      `╚${bar}╝`,
-    ];
-    // Plain stdout on purpose: the box must stay readable, not be JSON-encoded
-    // by the structured logger.
-    console.log(`\n${out.join('\n')}\n`);
+    printConsoleBox({
+      title:  'SMS (SMS_PROVIDER=console, not actually sent)',
+      fields: [`To:   ${phoneE164}`, `Time: ${new Date().toISOString()}`],
+      text:   message,
+    });
   },
 };
-
-function wrap(text: string, max: number): string[] {
-  const words = text.split(/\s+/);
-  const lines: string[] = [];
-  let current = '';
-  for (const word of words) {
-    if (current && current.length + 1 + word.length > max) {
-      lines.push(current);
-      current = word;
-    } else {
-      current = current ? `${current} ${word}` : word;
-    }
-  }
-  if (current) lines.push(current);
-  return lines;
-}
 
 // ── sns provider ─────────────────────────────────────────────────────────────
 

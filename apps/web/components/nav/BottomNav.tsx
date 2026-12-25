@@ -144,40 +144,43 @@ function ProfileIcon({ active }: { active: boolean }) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface SosButtonProps {
-  isActive:    boolean;
-  status:      string;
-  onTap:       () => void;
+  /** An alert is really running (SOS store), not just "the SOS page is open". */
+  isActive:      boolean;
+  isCurrentPage: boolean;
+  status:        string;
+  onTap:         () => void;
 }
 
-function SosButton({ isActive, status, onTap }: SosButtonProps) {
+function SosButton({ isActive, isCurrentPage, status, onTap }: SosButtonProps) {
   const isTriggering = status === 'triggering';
 
   return (
     <button
       onClick={onTap}
-      aria-label={isActive ? 'View active SOS alert' : 'Trigger SOS emergency alert'}
+      aria-label={isActive ? 'View active SOS alert' : 'Open SOS'}
+      aria-current={isCurrentPage ? 'page' : undefined}
       aria-live="polite"
       aria-atomic="true"
-      className="relative flex flex-col items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0E1117] rounded-full"
+      className="relative h-full px-2 flex flex-col items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0E1117] rounded-2xl"
     >
       {/* Outer pulse ring — only when SOS is active */}
       {isActive && (
         <>
           <span
             aria-hidden="true"
-            className="absolute w-16 h-16 rounded-full bg-red-500/20 animate-ping"
+            className="absolute w-14 h-14 rounded-full bg-red-500/20 animate-ping pointer-events-none"
           />
           <span
             aria-hidden="true"
-            className="absolute w-14 h-14 rounded-full bg-red-500/10 animate-pulse"
+            className="absolute w-14 h-14 rounded-full bg-red-500/10 animate-pulse pointer-events-none"
           />
         </>
       )}
 
-      {/* Button circle */}
+      {/* Button circle: 44 px + label stay inside the 64 px bar: the label is not cut off and page content cannot touch the button */}
       <span
         className={[
-          'relative z-10 w-14 h-14 rounded-full flex items-center justify-center',
+          'relative z-10 w-11 h-11 rounded-full flex items-center justify-center',
           'shadow-lg transition-all duration-200',
           isTriggering
             ? 'bg-red-600/70 scale-95 shadow-red-500/20'
@@ -220,7 +223,7 @@ function SosButton({ isActive, status, onTap }: SosButtonProps) {
       {/* Label beneath button */}
       <span
         className={[
-          'mt-1 text-[10px] font-bold tracking-widest font-mono',
+          'mt-0.5 text-[10px] leading-3 font-bold tracking-widest font-mono',
           isActive
             ? 'text-red-400'
             : isTriggering
@@ -349,8 +352,6 @@ export default function BottomNav({ notificationCount = 0 }: BottomNavProps) {
     return pathname.startsWith(tab.href);
   };
 
-  const isSosActive = pathname.startsWith('/sos');
-
   // ── SOS tap: navigate, don't re-trigger if already active ────────────────
   const handleSosTap = useCallback(() => {
     vibrate();
@@ -381,12 +382,12 @@ export default function BottomNav({ notificationCount = 0 }: BottomNavProps) {
           'fixed bottom-0 left-0 right-0 z-40',
           'md:hidden',
           'flex items-center justify-around',
-          'h-16 pb-safe',           // pb-safe = padding-bottom: env(safe-area-inset-bottom)
           'bg-[#0E1117]/95 backdrop-blur-md',
           'border-t border-white/[0.06]',
           'shadow-[0_-4px_24px_rgba(0,0,0,0.4)]',
         ].join(' ')}
-        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        // 64 px of bar plus the safe area below it
+        style={{ height: 'var(--nav-h)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
       >
         {/* Left two tabs: Map, Routes */}
         {tabs.slice(0, 2).map((tab) => (
@@ -400,7 +401,8 @@ export default function BottomNav({ notificationCount = 0 }: BottomNavProps) {
 
         {/* Centre: SOS button */}
         <SosButton
-          isActive={sosIsActive || isSosActive}
+          isActive={sosIsActive}
+          isCurrentPage={pathname.startsWith('/sos')}
           status={sosStatus}
           onTap={handleSosTap}
         />

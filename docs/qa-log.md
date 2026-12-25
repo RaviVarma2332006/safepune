@@ -1,8 +1,44 @@
 # SafePune QA log
 
-Two runs are recorded here, newest first: the audit of the `maplibre` branch (2026-12-25), then the final QA, security sweep and demo rehearsal of the Google Maps version (2026-12-23).
+Three runs are recorded here, newest first: the layout and logging fixes on the `maplibre` branch, the audit of that branch before them (both 2026-12-25), then the final QA, security sweep and demo rehearsal of the Google Maps version (2026-12-23).
+
+# Fixes after the `maplibre` audit (2026-12-25)
+
+All six open issues of the audit below (Q1 to Q6) are fixed, plus two loose ends from its status table.
+
+| # | Fix |
+|---|---|
+| Q1 | Below 768 px the floating SOS button is gone: the bottom bar has a permanent SOS button, and a second one covered whatever scrolled under it. From 768 px it keeps its own corner, with the map controls above it and page content out of its column. The zoom buttons no longer show on the search and location pages. |
+| Q2 | The score card opens 300 px high, on top of the bottom bar. Directions and Report stay on screen and the part above them scrolls. The handle still expands the card. |
+| Q3 | The hint sits under the chips and fades out after 5 seconds or the first tap. Recent reports have a card at the bottom left, clear of the zoom buttons and the map credit. |
+| Q4 | The bottom bar says "ACTIVE" only while an alert is running (SOS store). The label fits inside the bar, and the bar grows by the phone's safe area. |
+| Q5 | The landing ticker shows the real reports feed (type, area, age; at most 5) and fades from one to the next. Long names end in an ellipsis; an empty or failed feed says so. |
+| Q6 | In development each request is one log line; `LOG_LEVEL=debug` prints full details. One-time codes come in a bright box with the banner ">>> OTP CODE <<<". Production logs are unchanged. |
+| Audit item 1 | Google hosts removed from the API's security header, `@types/google.maps` removed from `apps/web/package-lock.json`, old mentions in the docs updated. |
+| Quality gates | `check:case` is now part of `npm run check`. |
+
+## Checks
+
+| Check | Result |
+|---|---|
+| `npm run check` (both typechecks included) | PASS, 230 of 230 tests (7 new) |
+| Production build into `.next-build` | PASS, 16 of 16 static pages |
+| `npm run preflight` | PASS, 19 of 19 |
+| Click in the middle of "Centre on my location" | PASS at 360x640, 390x844 and 1440x900: stays on `/dashboard`, does not open SOS |
+| No control under an SOS button | PASS at the three sizes on the dashboard (card closed, open, expanded), heatmap, search, routes, and at every scroll position of `/profile`, `/report` and `/location/[id]`. At phone sizes the whole button lies inside the bottom bar, so scrolling content cannot reach it |
+| Bottom bar label | PASS: "SOS" on idle `/sos`, "ACTIVE" during a real alert, "SOS" after it |
+| Landing ticker, sampled for 9 s per size | PASS: no gap, rotates, nothing sticks out; long name and empty feed checked at 390 px |
+| 300 code boxes printed among 6,000 other log lines of the API | PASS: no line inside a box |
+
+Not tested: a real phone, including the safe area at the bottom of the screen. `npm run dev` merges the output of the API and the web server; the test covers the API's own lines only.
+
+Test data removed: 2 SOS alerts, 1 session, Redis keys, then `npm run demo:reset`.
+
+---
 
 # QA of the `maplibre` branch (2026-12-25)
+
+**The open issues in this section are fixed; see above.**
 
 Commit tested: `1b3de45`. Environment: Windows 11, Docker `safepune-db` and `safepune-redis`, `npm run dev` (API :5000, web :3000, Next.js dev mode), headless Chromium 161 via Playwright, mocked GPS at 18.5204, 73.8567. Not tested: a real phone, touch input.
 

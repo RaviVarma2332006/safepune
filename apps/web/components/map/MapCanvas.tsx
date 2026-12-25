@@ -149,7 +149,9 @@ function MapControls({
   onCenterOnUser: () => void;
 }) {
   return (
-    <div className="absolute right-3 bottom-24 flex flex-col gap-2 z-10">
+    // Above the SOS button's corner (--fab-room is 0 where there is no floating button).
+    <div className="absolute right-3 flex flex-col gap-2 z-10"
+      style={{ bottom: 'calc(var(--nav-h) + var(--fab-room) + 16px)' }}>
       <div className="flex flex-col rounded-xl overflow-hidden border border-white/10 shadow-xl">
         <button
           onClick={onZoomIn}
@@ -410,7 +412,7 @@ export default function MapCanvas({
       {/* Attribution (required by OpenStreetMap / OpenFreeMap) */}
       {loadState === 'ready' && (
         <p className="absolute left-1 z-[1] rounded bg-[#0E1117]/70 px-1.5 text-[10px] text-gray-400"
-          style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 72px)' }}>
+          style={{ bottom: 'calc(var(--nav-h) + 8px)' }}>
           <a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a>
           {' © '}
           <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a>

@@ -17,6 +17,10 @@ import pino, { Logger, LoggerOptions } from 'pino';
 import pinoHttp from 'pino-http';
 import { env, isDev } from '@/lib/env';
 import { correlationStore } from '@/lib/db';
+import { createCompactHttpLogger } from '@/lib/http-log';
+
+/** Development shows one short line per entry; LOG_LEVEL=debug or trace shows everything. */
+const compact = isDev && env.LOG_LEVEL !== 'debug' && env.LOG_LEVEL !== 'trace';
 
 // ── Pino configuration ────────────────────────────────────────────────────────
 
@@ -31,8 +35,9 @@ const LOG_OPTIONS: LoggerOptions = {
         options: {
           colorize:           true,
           translateTime:      'SYS:yyyy-mm-dd HH:MM:ss',
-          ignore:             'pid,hostname',
-          messageFormat:      '[{component}] {msg}',
+          ignore:             compact ? 'pid,hostname,app,env' : 'pid,hostname',
+          messageFormat:      '{if component}[{component}] {end}{msg}',
+          singleLine:         compact,
           errorLikeObjectKeys: ['err', 'error'],
         },
       }
@@ -163,13 +168,19 @@ export const mapsLogger  = logger.child({ component: 'maps' });
 /**
  * pino-http middleware factory.
  * Attach to Express to automatically log every incoming request and response.
+ * In development it is the one-line logger from lib/http-log.ts instead, unless
+ * LOG_LEVEL is debug or trace.
  *
  * Usage in app.ts:
  *   import { httpLogger } from '@/lib/logger';
  *   app.use(httpLogger);
  */
 export { pinoHttp };
-export const httpLogger = pinoHttp({
+
+// Don't log health check requests — they would flood the logs
+const isHealthCheck = (req: { url?: string }) => req.url === '/health' || req.url === '/ping';
+
+export const httpLogger = compact ? createCompactHttpLogger(baseLogger, isHealthCheck) : pinoHttp({
   logger: baseLogger,
   // Use the correlation ID set by correlation middleware as the request ID
   genReqId: (req) => (req as any).correlationId ?? undefined,
@@ -178,8 +189,5 @@ export const httpLogger = pinoHttp({
     if (res.statusCode >= 400) return 'warn';
     return 'info';
   },
-  // Don't log health check requests — they would flood the logs
-  autoLogging: {
-    ignore: (req) => req.url === '/health' || req.url === '/ping',
-  },
+  autoLogging: { ignore: isHealthCheck },
 });

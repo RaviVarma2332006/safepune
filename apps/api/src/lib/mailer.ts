@@ -16,6 +16,7 @@
  *             where smtp is used: `npm i nodemailer -w safepune-api`.
  */
 
+import { printConsoleBox } from '@/lib/console-box';
 import { env } from '@/lib/env';
 
 export interface MailMessage {
@@ -30,43 +31,13 @@ export interface MailSender {
 
 // ── console provider ─────────────────────────────────────────────────────────
 
-function wrap(text: string, max: number): string[] {
-  const lines: string[] = [];
-  for (const paragraph of text.split('\n')) {
-    let current = '';
-    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
-      if (current && current.length + 1 + word.length > max) {
-        lines.push(current);
-        current = word;
-      } else {
-        current = current ? `${current} ${word}` : word;
-      }
-    }
-    lines.push(current);
-  }
-  return lines;
-}
-
 export const consoleMailer: MailSender = {
   async sendMail({ to, subject, text }) {
-    const lines = [
-      'EMAIL (EMAIL_PROVIDER=console, not actually sent)',
-      `To:      ${to}`,
-      `Subject: ${subject}`,
-      `Time:    ${new Date().toISOString()}`,
-      '',
-      ...wrap(text, 64),
-    ];
-    const width = Math.max(...lines.map((l) => l.length));
-    const bar   = '═'.repeat(width + 2);
-    const out   = [
-      `╔${bar}╗`,
-      ...lines.map((l) => `║ ${l.padEnd(width)} ║`),
-      `╚${bar}╝`,
-    ];
-    // Plain stdout on purpose: the box must stay readable, not be JSON-encoded
-    // by the structured logger.
-    console.log(`\n${out.join('\n')}\n`);
+    printConsoleBox({
+      title:  'EMAIL (EMAIL_PROVIDER=console, not actually sent)',
+      fields: [`To:      ${to}`, `Subject: ${subject}`, `Time:    ${new Date().toISOString()}`],
+      text,
+    });
   },
 };
 

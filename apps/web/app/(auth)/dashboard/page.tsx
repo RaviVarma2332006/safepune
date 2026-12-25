@@ -34,7 +34,7 @@ import { addIconMarker, svgUrl, type IconMarker } from '@/components/map/map-ove
 import { useMapStore, type EmergencyMarker, type ViewportBounds } from '@/stores/map-store';
 import { useSosIsActive } from '@/stores/sos-store';
 import { useUser }        from '@/stores/auth-store';
-import { fetchRecentReports, reportTypeLabel } from '@/lib/reports-api';
+import RecentReports from '@/components/reports/RecentReports';
 import {
   describeMapsError,
   fetchEmergencyServices,
@@ -507,7 +507,10 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
     setSnap(sel ? 'peek' : 'hidden');
   }, [sel?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const HEIGHTS: Record<SheetSnap, string> = { hidden: '0px', peek: '220px', expanded: '68vh' };
+  // The sheet stands on top of the bottom bar (the page container's padding).
+  // Handle and action buttons keep their size and the part between them
+  // scrolls, so both buttons are on screen at every height.
+  const HEIGHTS: Record<SheetSnap, string> = { hidden: '0px', peek: '300px', expanded: '68vh' };
 
   const handleTouchStart = (e: React.TouchEvent) => { dragStartY.current = e.touches[0].clientY; };
   const handleTouchEnd = (e: React.TouchEvent) => {
@@ -531,7 +534,7 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
       className="pointer-events-auto absolute left-0 right-0 bottom-0
         rounded-t-3xl border-t border-white/[0.08] shadow-2xl
         bg-[#0E1117]/98 backdrop-blur-xl overflow-hidden
-        transition-[height] duration-300 ease-out"
+        flex flex-col transition-[height] duration-300 ease-out"
       style={{ height: HEIGHTS[snap] }}
       role="region"
       aria-label="Location safety detail"
@@ -539,7 +542,7 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
     >
       {/* Drag handle */}
       <div
-        className="flex justify-center pt-3 pb-2 cursor-grab active:cursor-grabbing"
+        className="flex-shrink-0 flex justify-center pt-3 pb-2 cursor-grab active:cursor-grabbing"
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
         onClick={() => setSnap(snap === 'expanded' ? 'peek' : 'expanded')}
@@ -552,7 +555,8 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
       </div>
 
       {sel && (
-        <div className="flex flex-col h-full overflow-y-auto pb-4">
+        <>
+        <div className="flex-1 min-h-0 overflow-y-auto md:px-24">
           {/* Header */}
           <div className="flex items-start gap-4 px-5 py-3 border-b border-white/[0.06]">
             {score ? (
@@ -664,19 +668,21 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
           {score?.location && (
             <button
               onClick={() => router.push(`/location/${score.location!.id}`)}
-              className="mx-5 mt-3 h-9 rounded-xl text-xs font-medium
+              className="mx-5 my-3 h-9 rounded-xl text-xs font-medium
                 flex items-center justify-between px-3
                 bg-white/[0.04] border border-white/10 text-gray-300
                 hover:border-white/20 transition-all"
+              style={{ width: 'calc(100% - 40px)' }}
               aria-label={`View details for ${score.location.name}`}
             >
               <span>Area details: {score.location.name}</span>
               <span className="text-gray-600 font-mono">{formatDistance(score.location.distanceM)} →</span>
             </button>
           )}
+        </div>
 
-          {/* Action buttons */}
-          <div className="px-5 py-4 flex gap-3 mt-auto">
+          {/* Action buttons: outside the scrolling part, clear of the SOS button's corner */}
+          <div className="flex-shrink-0 px-5 md:px-[116px] py-3 flex gap-3 border-t border-white/[0.06]">
             <a
               href={`https://maps.google.com/?q=${sel.lat},${sel.lng}`}
               target="_blank" rel="noopener noreferrer"
@@ -705,81 +711,60 @@ function BottomSheet({ sel, score, isLoading, error, onRetry, onClose }: SheetPr
               Report incident
             </button>
           </div>
-        </div>
+        </>
       )}
     </div>
   );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 6 — COMMUNITY REPORTS TICKER (GET /reports/recent, polled every 60 s)
-// Real reports only: an empty or failed feed shows a plain empty state.
+// SECTION 6 — HINT + COMMUNITY REPORTS
 // ─────────────────────────────────────────────────────────────────────────────
 
-const TICKER_POLL_MS   = 60_000;
-const TICKER_ROTATE_MS = 4_000;
+const HINT_MS = 5_000;
 
-function severityColor(severity: number): string {
-  return severity >= 4 ? '#E05C5C' : severity === 3 ? '#F4A642' : '#B5A8FF';
-}
-
-function timeAgo(iso: string): string {
-  const mins = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000));
-  if (mins < 1)  return 'just now';
-  if (mins < 60) return `${mins} min ago`;
-  const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return `${Math.round(hours / 24)} d ago`;
-}
-
-function ReportsTicker() {
-  const { data, isError, isPending } = useQuery({
-    queryKey:        ['reports', 'recent'],
-    queryFn:         ({ signal }) => fetchRecentReports(signal),
-    refetchInterval: TICKER_POLL_MS,
-    staleTime:       30_000,
-    retry:           1,
-  });
-  const reports = data?.reports ?? [];
-
-  const [idx, setIdx] = useState(0);
+/** Sits under the chips and fades out after 5 seconds or the first tap. */
+function TapHint({ dismissed }: { dismissed: boolean }) {
+  const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {
-    if (reports.length < 2) return;
-    const id = setInterval(() => setIdx((i) => i + 1), TICKER_ROTATE_MS);
-    return () => clearInterval(id);
-  }, [reports.length]);
-
-  const inc = reports.length > 0 ? reports[idx % reports.length] : null;
+    const id = setTimeout(() => setTimedOut(true), HINT_MS);
+    return () => clearTimeout(id);
+  }, []);
+  const hidden = dismissed || timedOut;
 
   return (
-    <div className="flex items-center gap-3 py-2" aria-live="polite" data-testid="reports-ticker">
-      {inc ? (
-        <span className="text-[10px] font-mono font-semibold text-teal-300 tracking-widest
-          border border-teal-500/30 rounded px-1.5 py-0.5 flex-shrink-0">
-          LIVE
-        </span>
-      ) : (
-        <span className="text-[10px] font-mono font-semibold text-gray-600 tracking-widest
-          border border-white/10 rounded px-1.5 py-0.5 flex-shrink-0">
-          REPORTS
-        </span>
-      )}
-      <div className="w-px h-4 bg-white/[0.06]" aria-hidden="true" />
-      {inc ? (
-        <p className="text-xs text-gray-400 truncate" title={inc.description ?? undefined}>
-          <span style={{ color: severityColor(inc.severity) }}>{reportTypeLabel(inc.reportType)}</span>
-          {inc.area ? <> — {inc.area}</> : null}
-          <span className="text-gray-600 ml-2 text-[10px]">
-            {timeAgo(inc.createdAt)}{inc.status === 'pending' ? ' · unverified' : ''}
-          </span>
-        </p>
-      ) : (
-        <p className="text-xs text-gray-600 truncate">
-          {isPending ? 'Loading community reports…'
-            : isError ? 'Community reports are unavailable right now'
-            : 'No recent community reports'}
-        </p>
-      )}
+    <div
+      data-testid="tap-hint"
+      aria-hidden={hidden}
+      className={`self-center flex items-center gap-2 bg-[#161B25]/90 backdrop-blur-md
+        border border-white/10 rounded-full px-4 py-2 shadow-lg
+        transition-opacity duration-500 motion-reduce:transition-none
+        ${hidden ? 'opacity-0' : 'opacity-100'}`}
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="#9CA3AF"
+        strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+        className="w-3.5 h-3.5 flex-shrink-0" aria-hidden="true">
+        <path d="M9 11l3 3L22 4"/>
+        <path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/>
+      </svg>
+      <span className="text-xs text-gray-400">Tap anywhere on the map to check safety</span>
+    </div>
+  );
+}
+
+/** Bottom left, above the map credit; mr-16 leaves room for the zoom buttons. */
+function ReportsTicker() {
+  return (
+    <div
+      data-testid="reports-ticker"
+      className="ml-3 mr-16 mb-7 max-w-md flex items-center gap-3 rounded-xl px-3 py-2
+        bg-[#161B25]/90 backdrop-blur-md border border-white/10 shadow-lg"
+    >
+      <span className="text-[10px] font-mono font-semibold text-teal-300 tracking-widest
+        border border-teal-500/30 rounded px-1.5 py-0.5 flex-shrink-0">
+        REPORTS
+      </span>
+      <RecentReports />
     </div>
   );
 }
@@ -852,8 +837,8 @@ function DashboardPageContent() {
 
       {/* Screen UI */}
       <div
-        className="absolute inset-0 flex flex-col justify-between pb-16 pointer-events-none"
-        style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 64px)' }}
+        className="absolute inset-0 flex flex-col justify-between pointer-events-none"
+        style={{ paddingBottom: 'var(--nav-h)' }}
       >
         <div className="p-3 flex flex-col gap-2.5">
           {sosIsActive && (
@@ -876,25 +861,12 @@ function DashboardPageContent() {
           <div className="pointer-events-auto">
             <LayerChips />
           </div>
+
+          <TapHint dismissed={sel !== null} />
         </div>
 
-        {!sel && (
-          <div className="flex flex-col items-center gap-2 pb-4 pointer-events-none">
-            <div className="flex items-center gap-2 bg-[#161B25]/80 backdrop-blur-md
-              border border-white/10 rounded-full px-4 py-2 shadow-lg">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#6B7280"
-                strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-                className="w-3.5 h-3.5" aria-hidden="true">
-                <path d="M9 11l3 3L22 4"/>
-                <path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/>
-              </svg>
-              <span className="text-xs text-gray-500">Tap anywhere on the map to check safety</span>
-            </div>
-            <ReportsTicker />
-          </div>
-        )}
-
         <div className="relative">
+          {!sel && <ReportsTicker />}
           <BottomSheet
             sel={sel}
             score={scoreQuery.data}

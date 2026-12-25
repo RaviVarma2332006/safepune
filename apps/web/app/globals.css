@@ -21,6 +21,23 @@
   --sp-border:  #1F2937;
   --sp-text:    #F0F0F0;
   --sp-muted:   #6B7280;
+
+  /* Map shell layout (app/(auth)). Below 768 px the bottom bar holds the SOS
+     button; from 768 px there is no bar and a floating SOS button owns the
+     bottom right corner. Offsets are built from these, so nothing sits under
+     either one:
+       --nav-h    height taken by the bottom bar
+       --fab-room height the floating button takes above that (button + gap)
+     Pages also keep content out of the button's column with md:px-24. */
+  --nav-h:    calc(64px + env(safe-area-inset-bottom, 0px));
+  --fab-room: 0px;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --nav-h:    env(safe-area-inset-bottom, 0px);
+    --fab-room: 72px;
+  }
 }
 
 /* Smooth scrolling, font smoothing, and box model reset */

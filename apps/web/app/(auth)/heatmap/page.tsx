@@ -225,7 +225,7 @@ export default function HeatmapPage() {
 
   return (
     <div className="absolute inset-0 pointer-events-none flex flex-col justify-between"
-      style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 72px)' }}>
+      style={{ paddingBottom: 'calc(var(--nav-h) + 24px)' }}>
 
       {/* ── Chips ─────────────────────────────────────────────────────── */}
       <div className="p-3">

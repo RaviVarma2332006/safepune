@@ -53,15 +53,15 @@ export function createApp(): Application {
 
   // ── 1. Security headers ─────────────────────────────────────────────────
   app.use(helmet({
-    // Allow Google Maps scripts to load
+    // This API serves JSON only: no page of it loads anything from another host
     contentSecurityPolicy: {
       directives: {
         defaultSrc:    ["'self'"],
-        scriptSrc:     ["'self'", 'maps.googleapis.com', 'maps.gstatic.com'],
-        styleSrc:      ["'self'", "'unsafe-inline'", 'fonts.googleapis.com'],
-        fontSrc:       ["'self'", 'fonts.gstatic.com'],
-        imgSrc:        ["'self'", 'data:', '*.googleapis.com', '*.gstatic.com'],
-        connectSrc:    ["'self'", '*.googleapis.com'],
+        scriptSrc:     ["'self'"],
+        styleSrc:      ["'self'", "'unsafe-inline'"],
+        fontSrc:       ["'self'"],
+        imgSrc:        ["'self'", 'data:'],
+        connectSrc:    ["'self'"],
         frameSrc:      ["'none'"],
         objectSrc:     ["'none'"],
         upgradeInsecureRequests: env.NODE_ENV === 'production' ? [] : null,

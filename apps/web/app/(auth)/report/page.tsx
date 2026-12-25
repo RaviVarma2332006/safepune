@@ -446,8 +446,8 @@ function ReportPageContent() {
 
   return (
     <div className="pointer-events-auto absolute inset-0 bg-[#0E1117]
-      overflow-y-auto flex flex-col"
-      style={{ paddingBottom: 'calc(env(safe-area-inset-bottom,0px) + 150px)' }}>
+      overflow-y-auto flex flex-col md:px-24"
+      style={{ paddingBottom: 'calc(var(--nav-h) + var(--fab-room) + 32px)' }}>
 
       {/* Header */}
       <div className="flex items-center gap-3 p-4 border-b border-white/[0.06]">

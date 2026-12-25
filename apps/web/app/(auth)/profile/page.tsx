@@ -481,7 +481,7 @@ export default function ProfilePage() {
   const [loggingOut, setLoggingOut] = useState(false);
   useHideMapControls();
 
-  const shell = 'pointer-events-auto absolute inset-0 bg-[#0E1117] overflow-y-auto';
+  const shell = 'pointer-events-auto absolute inset-0 bg-[#0E1117] overflow-y-auto md:px-24';
 
   if (!isAuthenticated || !user) {
     if (isLoading || !authChecked) {
@@ -508,7 +508,7 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className={shell} style={{ paddingBottom: 'calc(env(safe-area-inset-bottom,0px) + 150px)' }}>
+    <div className={shell} style={{ paddingBottom: 'calc(var(--nav-h) + var(--fab-room) + 32px)' }}>
       <header className="flex items-center gap-4 p-4 border-b border-white/[0.06]">
         <div className="w-12 h-12 rounded-full bg-violet-600/20 text-violet-200 text-lg font-semibold
           flex items-center justify-center" aria-hidden="true">

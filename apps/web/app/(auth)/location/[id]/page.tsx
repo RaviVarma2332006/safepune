@@ -17,6 +17,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery }              from '@tanstack/react-query';
 import { apiGet, getApiErrorMessage } from '@/lib/api-client';
+import { useHideMapControls } from '@/hooks/useHideMapControls';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — TYPES
@@ -279,6 +280,7 @@ function DetailSkeleton() {
 
 export default function LocationDetailPage() {
   const router                  = useRouter();
+  useHideMapControls();
   const params                  = useParams();
   const locationId              = params.id as string;
   const [selectedHour, setHour] = useState<TimeHour>(
@@ -328,8 +330,8 @@ export default function LocationDetailPage() {
 
   return (
     <div
-      className="pointer-events-auto absolute inset-0 bg-[#0E1117] overflow-y-auto"
-      style={{ paddingBottom: 'calc(env(safe-area-inset-bottom,0px) + 80px)' }}
+      className="pointer-events-auto absolute inset-0 bg-[#0E1117] overflow-y-auto md:px-24"
+      style={{ paddingBottom: 'calc(var(--nav-h) + var(--fab-room) + 16px)' }}
     >
       {/* ── Header ─────────────────────────────────────────────────────── */}
       <div className="flex items-center gap-3 p-4 border-b border-white/[0.06] sticky top-0 bg-[#0E1117]/95 backdrop-blur-md z-10">

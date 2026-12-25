@@ -511,7 +511,7 @@ function RoutesPageContent() {
   return (
     <div
       className="absolute inset-0 flex flex-col pointer-events-none"
-      style={{ paddingBottom: 'calc(env(safe-area-inset-bottom,0px) + 80px)' }}
+      style={{ paddingBottom: 'calc(var(--nav-h) + 16px)' }}
     >
       {data && (
         <MaybeRouteOverlay data={data} selectedIdx={selectedIdx} onSelect={setSelectedIdx} getPadding={getPadding} />
@@ -687,7 +687,7 @@ function RoutesPageContent() {
 
       {/* ── Bottom panel: states + result cards ─────────────────────────── */}
       <div ref={bottomRef} className="pointer-events-auto max-h-[40vh] overflow-y-auto
-        px-4 pb-3 pt-2 flex flex-col gap-3">
+        px-4 md:px-24 pb-3 pt-2 flex flex-col gap-3">
 
         {isFetching && (
           <div className="flex flex-col gap-3" aria-live="polite" aria-busy="true">

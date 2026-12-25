@@ -69,6 +69,11 @@ function AuthLoadingSkeleton() {
 // SOS FAB
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * From 768 px only: below that the bottom bar has a permanent SOS button, and
+ * a second floating one would cover whatever scrolls under it. Its corner is
+ * reserved by --fab-room and md:px-24 (see globals.css).
+ */
 function SosFab() {
   const router   = useRouter();
   const pathname = usePathname();
@@ -78,11 +83,11 @@ function SosFab() {
 
   return (
     <div
-      className="fixed right-4 z-30 pointer-events-auto"
-      style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 72px)' }}
+      className="hidden md:block fixed right-4 z-30 pointer-events-auto"
+      style={{ bottom: 'calc(var(--nav-h) + 16px)' }}
     >
       {isActive && (
-        <span className="absolute inset-0 rounded-full bg-red-500/25 animate-ping" />
+        <span className="absolute inset-0 rounded-full bg-red-500/25 animate-ping pointer-events-none" />
       )}
       <button
         onClick={() => router.push('/sos')}

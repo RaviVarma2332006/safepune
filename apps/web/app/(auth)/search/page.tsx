@@ -26,6 +26,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 
 import { isApiError } from '@/lib/api-client';
+import { useHideMapControls } from '@/hooks/useHideMapControls';
 import { usePlaceSearch } from '@/hooks/usePlaceSearch';
 import {
   describeMapsError,
@@ -223,6 +224,7 @@ function PredictionRow({
 
 function SearchPageContent() {
   const router       = useRouter();
+  useHideMapControls();
   const searchParams = useSearchParams();
   const initialQuery = searchParams.get('q') ?? '';
 
@@ -286,8 +288,8 @@ function SearchPageContent() {
   return (
     <div
       className="pointer-events-auto absolute inset-0 bg-[#0E1117]
-        flex flex-col"
-      style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        flex flex-col md:px-24"
+      style={{ paddingBottom: 'var(--nav-h)' }}
     >
       {/* ── Header ─────────────────────────────────────────────────────── */}
       <div className="flex items-center gap-3 px-4 pt-4 pb-3

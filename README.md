@@ -73,7 +73,7 @@ Before and after a demo, run `npm run demo:reset`. It clears the OTP limits of t
 
 ## Demo accounts and OTP login
 
-Login is by phone number or email address and a one-time code (the Phone / Email tabs on the login page). In development `SMS_PROVIDER=console` and `EMAIL_PROVIDER=console`, so nothing is sent: the code is printed in a boxed "SMS (SMS_PROVIDER=console, not actually sent)" or "EMAIL (EMAIL_PROVIDER=console, not actually sent)" block in the API terminal (the `npm run dev` output). The API rate-limits OTP requests per phone and per address, with a 60-second cooldown between codes, so don't request codes in a fast loop.
+Login is by phone number or email address and a one-time code (the Phone / Email tabs on the login page). In development `SMS_PROVIDER=console` and `EMAIL_PROVIDER=console`, so nothing is sent: the code is printed in the API terminal (the `npm run dev` output) in a bright yellow box with the banner ">>> OTP CODE <<<". Each request is logged on one line; set `LOG_LEVEL=debug` in `apps/api/.env` for full request details. The API rate-limits OTP requests per phone and per address, with a 60-second cooldown between codes, so don't request codes in a fast loop.
 
 An email login with a new address creates an email-only account (no phone). A phone account and an email account of the same person stay separate; to use both, add the email on the Profile page (it is verified with a code, and refused if another account already has it).
 
@@ -122,7 +122,7 @@ Restart `npm run dev` after changing an env file. `NEXT_PUBLIC_*` values are inl
 
 | Command | What it runs |
 |---|---|
-| `npm run check` | Dead-link and overclaim checks, API `tsc --noEmit`, web `tsc --noEmit`, then the API Jest tests |
+| `npm run check` | Dead-link and overclaim checks, the case-conversion self-check (`check:case`, needs Node 22.18 or newer), API `tsc --noEmit`, web `tsc --noEmit`, then the API Jest tests |
 | `npm test -w safepune-api` | API Jest tests only. The auth hardening suite needs Docker; `SKIP_DB_TESTS=1` skips it. Works without `apps/api/.env` (test defaults are filled in by `jest.setup-env.js`) |
 | `npm run check:case -w safepune-web` | Self-check of the snake_case/camelCase conversion (needs Node 22.18 or newer) |
 | `npm run check:report -w safepune-web` | Self-check of the report request body (anonymous flag, location) and the `?lat&lng` handling (same Node version) |
