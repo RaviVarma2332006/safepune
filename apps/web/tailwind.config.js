@@ -12,7 +12,7 @@ const TOKENS = [
   'danger-200', 'danger-300', 'danger-400', 'danger-500', 'danger-600', 'danger-label',
   'warn-200', 'warn-300', 'warn-400', 'warn-500', 'warn-600',
   'ok-300', 'ok-400', 'ok-500', 'info-400', 'info-500',
-  'track', 'dot', 'heat-pink',
+  'track', 'dot', 'icon', 'heat-pink',
   'site-base', 'site-card', 'site-line', 'site-hover', 'site-fg', 'site-body', 'site-muted',
   'site-teal', 'site-red', 'site-red-soft', 'brand', 'brand-soft', 'brand-hover',
 ];

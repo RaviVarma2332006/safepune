@@ -195,7 +195,7 @@ export default function LocationAutocomplete({
             : 'border-line/10 focus-within:border-accent-500/60 focus-within:ring-1 focus-within:ring-accent-500/30'}
           ${disabled ? 'opacity-50' : ''}`}
       >
-        <span className="text-ink-600 flex-shrink-0" aria-hidden="true">
+        <span className="text-icon flex-shrink-0" aria-hidden="true">
           {icon ?? (
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
@@ -245,7 +245,7 @@ export default function LocationAutocomplete({
             type="button"
             onClick={() => { onChange(''); setIsOpen(false); }}
             aria-label="Clear search"
-            className="text-ink-600 hover:text-ink-400 transition-colors flex-shrink-0"
+            className="text-icon hover:text-ink-400 transition-colors flex-shrink-0"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="2" strokeLinecap="round" className="w-3.5 h-3.5" aria-hidden="true">
@@ -319,7 +319,7 @@ export default function LocationAutocomplete({
                 <div className="min-w-0 flex-1">
                   <p className="text-sm text-ink-200 truncate">{p.name}</p>
                   {p.secondaryText && (
-                    <p className="text-xs text-ink-600 truncate">{p.secondaryText}</p>
+                    <p className={`text-xs text-ink-600 truncate ${highlightedIdx === i ? 'dark:text-ink-400' : ''}`}>{p.secondaryText}</p>
                   )}
                 </div>
               </button>

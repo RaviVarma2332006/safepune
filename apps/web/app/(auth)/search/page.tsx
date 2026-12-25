@@ -181,7 +181,7 @@ function PredictionRow({
           {q.isFetching ? (
             <span className="w-4 h-4 rounded-full border-2 border-accent-500/30 border-t-accent-400 animate-spin" />
           ) : (
-            <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-600')}
+            <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('icon')}
               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
               className="w-5 h-5">
               <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/>
@@ -210,7 +210,7 @@ function PredictionRow({
       )}
 
       {/* Arrow */}
-      <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-700')}
+      <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('icon-faint')}
         strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
         className="w-4 h-4 flex-shrink-0" aria-hidden="true">
         <polyline points="9 18 15 12 9 6"/>
@@ -357,7 +357,7 @@ function SearchPageContent() {
               type="button"
               onClick={() => { setQuery(''); inputRef.current?.focus(); }}
               aria-label="Clear search"
-              className="text-ink-600 hover:text-ink-400 transition-colors
+              className="text-icon hover:text-ink-400 transition-colors
                 focus:outline-none flex-shrink-0"
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -446,7 +446,7 @@ function SearchPageContent() {
                 <span className="w-9 h-9 rounded-lg bg-overlay/[0.04]
                   border border-line/[0.08] flex items-center justify-center
                   flex-shrink-0" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-600')}
+                  <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('icon')}
                     strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
                     className="w-4 h-4">
                     <circle cx="12" cy="12" r="10"/>
@@ -512,7 +512,7 @@ function SearchPageContent() {
             <div className="w-14 h-14 rounded-2xl bg-overlay/[0.04]
               border border-line/[0.08] flex items-center justify-center"
               aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-700')}
+              <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('icon-faint')}
                 strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
                 className="w-7 h-7">
                 <circle cx="11" cy="11" r="8"/>

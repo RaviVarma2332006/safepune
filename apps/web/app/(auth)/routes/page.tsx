@@ -672,7 +672,7 @@ function RoutesPageContent() {
                 flex items-center justify-center gap-2 transition-all
                 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500
                 ${!canSearch || isFetching
-                  ? 'bg-overlay/[0.05] border border-line/10 text-ink-600 cursor-not-allowed'
+                  ? 'bg-overlay/[0.05] border border-line/10 text-ink-600 dark:text-ink-700 cursor-not-allowed'
                   : 'bg-accent-600 hover:bg-accent-500 text-on-accent active:scale-[0.98]'}`}
             >
               {isFetching ? (

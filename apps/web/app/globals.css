@@ -36,8 +36,8 @@
   --ink-300:                209 213 219;
   --ink-400:                156 163 175;
   --ink-500:                107 114 128;
-  --ink-600:                75 85 99;
-  --ink-700:                55 65 81;
+  --ink-600:                118 132 151;
+  --ink-700:                123 139 165;
   --on-accent:              255 255 255;   /* on filled buttons */
 
   /* Accent (violet) */
@@ -98,6 +98,9 @@
   --site-red-fill:          232 64 74;
 
   /* Small parts */
+  --icon:                   75 85 99;
+  --icon-faint:             55 65 81;
+  --site-icon:              61 78 110;
   --track:                  75 85 99;   /* switch that is off */
   --dot:                    55 65 81;
   --shade:                  0 0 0;   /* shadows */
@@ -114,7 +117,7 @@
   --site-fg:                232 237 248;
   --site-body:              180 192 220;
   --site-muted:             122 139 176;
-  --site-faint:             61 78 110;
+  --site-faint:             98 122 168;
   --site-teal:              15 196 167;
   --site-amber:             245 166 35;
   --site-red:               232 64 74;
@@ -212,6 +215,9 @@
   --site-red-fill:          220 54 64;
 
   /* Small parts */
+  --icon:                   100 94 115;
+  --icon-faint:             105 99 122;
+  --site-icon:              105 99 122;
   --track:                  107 114 128;
   --dot:                    201 195 212;
   --shade:                  42 31 74;

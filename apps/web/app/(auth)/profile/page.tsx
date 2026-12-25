@@ -151,7 +151,7 @@ function ProfileForm() {
       <div className="flex items-center gap-3">
         <button type="submit" disabled={!dirty || state === 'saving'}
           className="h-10 px-5 rounded-xl bg-accent-600 hover:bg-accent-500 disabled:bg-overlay/[0.05]
-            disabled:text-ink-600 text-on-accent text-sm font-medium transition-colors
+            disabled:text-ink-600 dark:disabled:text-ink-700 text-on-accent text-sm font-medium transition-colors
             focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500">
           {state === 'saving' ? 'Saving…' : 'Save changes'}
         </button>

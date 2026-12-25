@@ -579,7 +579,7 @@ export default function LocationDetailPage() {
                       </p>
                     </div>
 
-                    <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-700')}
+                    <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('icon-faint')}
                       strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
                       className="w-4 h-4 flex-shrink-0" aria-hidden="true">
                       <polyline points="9 18 15 12 9 6"/>

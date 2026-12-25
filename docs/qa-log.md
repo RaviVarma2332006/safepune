@@ -22,16 +22,33 @@ Found and fixed on the way:
 
 The light map uses its own bundled palette over the same OpenFreeMap tiles, not OpenFreeMap's hosted "positron" style. It has the same licence and credit, and it still opens when the tile server is down.
 
-Dark pairs below AA, left as they were because the dark look was not to change (each is one token):
+### Dark theme: faint text made readable (same day)
+
+Only text below 3:1 was changed. Each colour got the smallest lightening of the same hue that reaches 4.5:1 on the lightest background it sits on.
+
+| Token | Used for | Before | After |
+|---|---|---|---|
+| `ink-600` | small labels, placeholders | #4B5563, 2.3 to 2.5 | #768497, at least 4.5 |
+| `ink-700` | faintest labels ("Live score", "Pune", weights) | #374151, 1.5 to 1.8 | #7B8BA5, at least 4.5 |
+| `site-faint` | landing page footer text | #3D4E6E, 2.32 | #627AA8, 4.5 |
+
+- Icons that shared these colours keep the old values through `icon`, `icon-faint` and `site-icon`.
+- The disabled "Save changes" and "Find safe routes" buttons use `ink-700` in dark, and the highlighted place suggestion uses `ink-400`, because their backgrounds are lighter.
+- axe-core on 53 dark screen and size combinations: 0 pairs below 3:1 (before: 27 different ones).
+- Before and after at 390x844 for landing, dashboard (with and without the score card), report, profile and SOS: every changed pixel lies inside text drawn in one of these colours, and no other computed style changed.
+
+Left as they are on purpose, between 3:1 and 4.5:1 in the dark theme:
 
 | Text | Contrast |
 |---|---|
-| `ink-500` #6B7280, secondary text | 3.6 to 3.9 |
-| `ink-600` #4B5563, small labels | 2.3 to 2.5 |
-| `ink-700` #374151, faintest labels | 1.5 to 1.7 |
-| `brand` #7C5CFC as text on navy; white on it | 3.6 to 4.4; 4.38 |
-| Landing red as text; white on it | 4.0 to 4.3; 3.98 |
-| Landing faint text #3D4E6E | 2.32 |
+| `ink-500` #6B7280, grey secondary text | 3.5 to 3.9 |
+| `brand` #7C5CFC, purple text on navy | 3.6 to 4.4 |
+| White on `brand` (purple buttons) | 4.38 |
+| `site-red` #E8404A, red text on the landing page | 4.1 to 4.3 |
+| White on `site-red` ("Set up SOS contacts") | 3.98 |
+| `police` #4A6FA5, blue text of the Police chip and popup | 3.37 |
+
+Side effect: the small labels are now slightly lighter than the grey secondary text (`ink-500`), which was not changed.
 
 # Fixes after the `maplibre` audit (2026-12-25)
 

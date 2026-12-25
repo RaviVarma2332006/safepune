@@ -796,7 +796,7 @@ export default function HomePage() {
               onFocus={e => e.currentTarget.style.boxShadow = "0 0 0 3px rgb(var(--brand) / 0.2)"}
               onBlur={e => e.currentTarget.style.boxShadow = "0 0 0 0 rgb(var(--brand) / 0)"}
             >
-              <div className="w-5 h-5 flex-shrink-0" style={{ color: TOKEN.textMuted }}>
+              <div className="w-5 h-5 flex-shrink-0" style={{ color: cssColor("site-icon") }}>
                 <Icon.Search />
               </div>
               <input

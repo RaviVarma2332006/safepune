@@ -23,7 +23,7 @@ Monorepo: npm workspaces + turbo. `apps/api` (Express + TypeScript, PostgreSQL/P
 
 ## Theme (light / dark)
 - Use theme tokens, never hard-coded colours (no hex, no `rgb()` with numbers, no Tailwind palette classes such as `text-gray-500`). Each token has a dark and a light value in `apps/web/app/globals.css` and a Tailwind name in `tailwind.config.js`. In `style` and SVG props use `cssColor` / `withAlpha` from `apps/web/lib/theme.ts`. `npm run check:colors` enforces this.
-- Dark is the original look: when a colour is hard to read in light mode, change the light value only. Text needs 4.5:1. For rings, bars and lines use the `-fill` shades (`fillColor` / `fillToken`), which need 3:1.
+- Dark is the original look: when a colour is hard to read in light mode, change the light value only. Text needs 4.5:1. Some dark pairs stay between 3:1 and 4.5:1 on purpose (list in `docs/qa-log.md`); don't add new ones. Icons use `icon` / `icon-faint` / `site-icon`, not the faint text tokens. For rings, bars and lines use the `-fill` shades (`fillColor` / `fillToken`), which need 3:1.
 - Images and map paint can't read CSS variables: use `hexColor` / `rgbaColor` there, and draw them again when `useTheme().theme` changes.
 - `lib/theme-script.ts` runs in `<head>` before the first paint. Keep `THEME_SCRIPT` one plain string: the production minifier broke it when it was joined from template strings.
 - Don't name a token `base`: it clashes with Tailwind's `text-base`. That is why the page background is `canvas`.
