@@ -377,7 +377,13 @@ const STATS = [
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-const NAV_LINKS = ["Dashboard", "Heatmap", "Routes", "Report"].map(label => ({ label, href: `/${label.toLowerCase()}` }));
+// Written out, so `npm run check:links` can check them.
+const NAV_LINKS = [
+  { label: "Dashboard", href: "/dashboard" },
+  { label: "Heatmap",   href: "/heatmap" },
+  { label: "Routes",    href: "/routes" },
+  { label: "Report",    href: "/report" },
+];
 
 /** What to call the user: full name, else the email or phone they log in with. */
 function describeUser(user: AuthUser) {
@@ -1113,7 +1119,6 @@ export default function HomePage() {
             <div className="flex gap-4 text-sm" style={{ color: TOKEN.textSecondary }}>
               <a href="/privacy" className="hover:text-white transition-colors">Privacy</a>
               <a href="/terms"   className="hover:text-white transition-colors">Terms</a>
-              <a href="/api"     className="hover:text-white transition-colors">API</a>
             </div>
           </div>
         </footer>

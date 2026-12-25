@@ -65,7 +65,7 @@ npm run dev                 # turbo: API and web together
 
 Use `127.0.0.1` in `DATABASE_URL` and `REDIS_URL`: on some Windows/Docker setups `localhost` resolves to IPv6 first and can hang.
 
-Before a demo, run `npm run preflight`. It checks the Docker containers, database and Redis latency (500 ms limit), API health, that an uncached score answers in under 2 s, the web app, seed data counts, scores, heatmap, search, routes, and that no SOS alert is still open. It prints PASS or FAIL per line with a fix hint and exits 1 on any failure.
+Before a demo, run `npm run preflight`. It checks the Docker containers, database and Redis latency (500 ms limit), API health, that an uncached score answers in under 2 s, the web app, that every page loads, seed data counts, scores, heatmap, search, routes, and that no SOS alert is still open. It prints PASS or FAIL per line with a fix hint and exits 1 on any failure.
 
 Before and after a demo, run `npm run demo:reset`. It clears the OTP limits of the demo phones, cancels open SOS alerts of the demo users, deletes reports filed by demo users in the last 24 hours whose description starts with `[TEST]`, and restores Ananya's seeded contacts and language. It refuses to run with `NODE_ENV=production` or against a non-local database. The full 5-minute walkthrough, with a troubleshooting table, is in [docs/demo-script.md](docs/demo-script.md).
 
@@ -122,10 +122,11 @@ Restart `npm run dev` after changing an env file. `NEXT_PUBLIC_*` values are inl
 
 | Command | What it runs |
 |---|---|
-| `npm run check` | API `tsc --noEmit`, web `tsc --noEmit`, then the API Jest tests |
+| `npm run check` | Dead-link check, API `tsc --noEmit`, web `tsc --noEmit`, then the API Jest tests |
 | `npm test -w safepune-api` | API Jest tests only. The auth hardening suite needs Docker; `SKIP_DB_TESTS=1` skips it. Works without `apps/api/.env` (test defaults are filled in by `jest.setup-env.js`) |
 | `npm run check:case -w safepune-web` | Self-check of the snake_case/camelCase conversion (needs Node 22.18 or newer) |
 | `npm run check:report -w safepune-web` | Self-check of the report request body (anonymous flag, location) and the `?lat&lng` handling (same Node version) |
+| `npm run check:links` | Finds dead internal links in the web app and this README (offline; add `-- --live` to also request every page from the running web server) |
 | `npm run preflight` | Pre-demo checks against the running stack |
 | `NEXT_DIST_DIR=.next-build npm run build -w safepune-web` | Production web build into a separate folder, safe while the dev server runs |
 

@@ -23,6 +23,7 @@ const net = require('net');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { Client } = require('pg');
+const { checkLive } = require('./check-links');
 
 const ROOT = path.resolve(__dirname, '..');
 const ENV_FILE = path.join(ROOT, 'apps', 'api', '.env');
@@ -158,6 +159,13 @@ async function main() {
     const res = await fetch(`${WEB}/`, { signal: AbortSignal.timeout(60000) });
     if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
     return 'HTTP 200';
+  });
+
+  await check('Every page loads (200, or a redirect to /login)', 'open the page in the browser and look at the web terminal; `npm run check:links -- --live` lists every page', async () => {
+    const pages = await checkLive(WEB);
+    const bad = pages.filter((p) => !p.ok);
+    if (bad.length) throw new Error(bad.map((p) => `${p.route}: ${p.status || p.note}`).join(', '));
+    return `${pages.length} pages`;
   });
 
   // ── Database contents ─────────────────────────────────────────────────────
