@@ -1,4 +1,83 @@
-# SafePune QA log: final QA, security sweep, demo rehearsal (2026-12-23)
+# SafePune QA log
+
+Two runs are recorded here, newest first: the audit of the `maplibre` branch (2026-12-25), then the final QA, security sweep and demo rehearsal of the Google Maps version (2026-12-23).
+
+# QA of the `maplibre` branch (2026-12-25)
+
+Commit tested: `1b3de45`. Environment: Windows 11, Docker `safepune-db` and `safepune-redis`, `npm run dev` (API :5000, web :3000, Next.js dev mode), headless Chromium 161 via Playwright, mocked GPS at 18.5204, 73.8567. Not tested: a real phone, touch input.
+
+Result: every step of the walkthrough passes at both sizes and nothing blocks the demo. The open items are layout flaws and one missing developer convenience (compact request logs). No code was changed during this QA.
+
+## Status audit (`demo-v2..1b3de45`)
+
+| # | Item | Status | Proof |
+|---|---|---|---|
+| 1 | MapLibre port, no Google Maps left | DONE, with leftovers (`1633a45`) | No Google Maps request among about 1,200 browser requests; no Google Maps address in the web source or production build. Leftovers that load nothing: Google hosts in the API's CSP header (`apps/api/src/app.ts:55-70`), `@types/google.maps` in the unused `apps/web/package-lock.json`, and old mentions in the docs. |
+| 2 | 127.0.0.1 defaults, preflight latency checks | DONE (`caaadc6`) | `apps/api/.env.example` and README; preflight: Redis 6 ms, database 35 ms, uncached `/scores` 20 ms. |
+| 3 | Zoom buttons hidden on `/sos` | DONE (`caaadc6`) | Not visible at 390x844 in the browser. |
+| 4 | Landing header and honest copy | DONE (`1d82c20`) | Avatar menu, "Open map", "DEMO", "10 safety factors" (the algorithm has 10 weights). |
+| 5 | Police and Hospitals chips with counts | DONE (`2d414dd`) | Phone 6 and 6, desktop 14 and 12; chip = pins = stations in the visible area. |
+| 6 | Report page | DONE (`d639f60`, `94de020`) | Shared `Toggle`, anonymous on by default, card coordinates = submitted coordinates in 4 of 4 reports. |
+| 7 | Info pages, honest copy, copy check in `npm run check` | DONE (`fcbe3ab`, `1b3de45`) | All three pages return 200; copy check finds 0 of 12 banned phrases. |
+| 8a | Email login with `EMAIL_PROVIDER=console` | DONE (`12e64e7`) | Two new addresses signed in; the code is in a boxed message in the API log. |
+| 8b | Compact request logging | **MISSING** | `apps/api/src/lib/logger.ts` has not changed since `demo-v2`. Each request prints about 60 lines, so the code box scrolls away quickly. |
+
+## Quality gates
+
+| Check | Result |
+|---|---|
+| `tsc --noEmit`, web and API | PASS, 0 errors |
+| `npm run check` | PASS: 104 links on 14 pages with 0 dead, copy check clean, 223 of 223 tests |
+| `check:case`, `check:report` | PASS, 5 of 5 and 6 of 6. Run separately: **neither is part of `npm run check`.** |
+| Production build into `.next-build` | PASS, 16 of 16 static pages |
+| `npm run preflight -- --warm` | PASS, 20 of 20 |
+
+## Browser walkthrough
+
+| Step | 1440x900 | 390x844 | Detail |
+|---|---|---|---|
+| Landing, logged out | PASS | PASS | See Q5 |
+| Phone login (+91 99000 00006) | PASS | PASS | Lands on `/dashboard` |
+| Landing, logged in | PASS | PASS | Avatar menu opens |
+| Dashboard tap | PASS | PASS | Score card opens; see Q1, Q2, Q3 |
+| Police and Hospitals chips | PASS | PASS | 14 and 12; 6 and 6 |
+| Search "koregaon park" | PASS | PASS | Score 65; see Q1 |
+| Heatmap, five chips (cases/locations) | PASS | PASS | Harassment 254/221, Assault 31/31, Theft 375/258, Stalking 48/48, All 708/558; same as the API |
+| Routes Kothrud to Shivajinagar | PASS | PASS | 3 routes, each one selects |
+| Report from GPS, anonymous on | PASS | PASS | 201, `is_anonymous=true` |
+| Report from search, anonymous off | PASS | PASS | 201, `is_anonymous=false` |
+| Profile: contact and language | PASS | PASS | 3, 4, 3 contacts; en, hi, en, kept after reload |
+| SOS: hold, countdown, active, I'm safe | PASS | PASS | Alert 201, 3 contacts "SMS sent" (simulated); see Q4 |
+| Email login with a new address | PASS | PASS | Address shown on the profile |
+| Log out, both users | PASS | PASS | Phone user: session revoked in the database. Email user: no cookies left |
+| `/sos` and `/profile` when logged out | PASS | PASS | Both go to `/login?returnTo=…` |
+| `/learn-more`, `/privacy`, `/terms`, `/offline` | PASS | PASS | 200 |
+| Nonsense URL | PASS | PASS | 404 page |
+
+Five steps failed at first because of mistakes in the test script (wrong field name, wrong request filter, picking "Current location" for both ends of a route, counting contacts too early, clicking before the page was interactive). They passed after the script was corrected; the app was not changed.
+
+- **5xx:** none. `apps/api/logs/error.log` did not change during the run.
+- **4xx:** one `400 SAME_PLACE` from `POST /routes/suggest` (correlation id `e0be2bf0-eca0-4a85-8ab0-92bd57b0d0e6`), the correct answer to the script's mistake above, and the 404 of the nonsense URL. The API's own log line for the 400 had scrolled out of the terminal.
+- **Console errors:** only the browser's message for those two, plus a short DNS failure for `tiles.openfreemap.org` in one run. During it the map background was plain, while pins, heatmap and routes kept working.
+- **Failed requests:** otherwise only requests the browser cancelled on page changes (`ERR_ABORTED`).
+- **Sideways overflow at 390 px:** none.
+
+## Open issues from this run
+
+| # | What | Where | Severity |
+|---|---|---|---|
+| Q1 | The floating red SOS button covers "Centre on my location" on the dashboard and heatmap at both sizes, and on search at 390 px: a click in the middle of it opens SOS. At 390 px the button also covers parts of cards and a contact's "Remove" button, and duplicates the SOS button in the bottom bar. The zoom buttons also show on top of the search results. Older than this branch. | `app/(auth)/layout.tsx:80-83`, `components/map/MapCanvas.tsx:181` | Annoying |
+| Q2 | At 390 px the score card opens with its Directions and Report buttons hidden behind the bottom bar. Tapping the card's handle shows them. | `app/(auth)/dashboard/page.tsx` (detail sheet) | Annoying |
+| Q3 | The "Tap anywhere" hint and the recent-reports line sit in the middle of the map, without a background, on top of pins. | `app/(auth)/dashboard/page.tsx` | Cosmetic |
+| Q4 | At 390 px the bottom bar says "ACTIVE" on `/sos` even when no alert is running, because it looks at the page address. The "SOS" and "ACTIVE" labels are also cut off at the bottom edge. | `components/nav/BottomNav.tsx:352, 403` | Annoying |
+| Q5 | The landing page's incident ticker is empty about two thirds of the time (it slides by its full height instead of one row). At 390 px its place name wraps and is unreadable. | `app/page.tsx:202-211, 656` | Cosmetic |
+| Q6 | Compact request logging is missing (item 8b). For the demo, scroll up to the code box right after asking for a code. | `apps/api/src/lib/logger.ts` | Annoying |
+
+Test data removed afterwards: 2 users, 4 reports, 2 SOS alerts, their sessions and Redis keys, then `npm run demo:reset`. Counts are back to 11 users, 9 reports, 0 open alerts.
+
+---
+
+# Final QA, security sweep, demo rehearsal (2026-12-23, Google Maps version)
 
 Environment: Windows 11, Node 24, Docker `safepune-db` (PostGIS 15) and `safepune-redis`, `npm run dev` (API :5000, web :3000, Next.js dev mode), headless Chromium 161 via Playwright. Test account: Ananya Nair (+91 99000 00006); Kavita Thorat (+91 99000 00007) for one diagnostic run. Google Maps runs with a browser key on a project without billing, so every map page logs `BillingNotEnabledMapError` and shows Google's "can't load Google Maps correctly" dialog. That is expected and is not counted below.
 
