@@ -41,6 +41,7 @@ import { useEffect, useRef } from 'react';
 import type { Map as MapLibreMap, Popup } from 'maplibre-gl';
 import { useMapContext } from './MapCanvas';
 import { addIconMarker, svgUrl, type IconMarker } from './map-overlays';
+import { cssColor, hexColor, rgbaColor, useTheme, withAlpha } from '@/lib/theme';
 import type { EmergencyMarker } from '@/stores/map-store';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -64,20 +65,16 @@ interface EmergencyPinProps {
 // SECTION 2 — DESIGN TOKENS
 // ─────────────────────────────────────────────────────────────────────────────
 
-const COLORS = {
-  police: {
-    stroke:  '#4A6FA5',
-    fill:    'rgba(26,32,53,0.95)',
-    shadow:  'rgba(74,111,165,0.4)',
-    badge:   '#4A6FA5',
-  },
-  hospital: {
-    stroke:  '#E05C5C',
-    fill:    'rgba(26,18,18,0.95)',
-    shadow:  'rgba(224,92,92,0.4)',
-    badge:   '#E05C5C',
-  },
-} as const;
+/** Marker images: drawn again when the theme changes. */
+const pinColors = (type: 'police' | 'hospital') => {
+  const edge = type === 'police' ? 'police' : 'bad';
+  return {
+    stroke: hexColor(edge),
+    fill:   rgbaColor(`${type}-pin`, 0.95),
+    shadow: rgbaColor(edge, 0.4),
+    badge:  hexColor(edge),
+  };
+};
 
 // Marker dimensions
 const MARKER_SIZE_NORMAL   = 38;
@@ -90,7 +87,7 @@ const MARKER_SIZE_COMPACT  = 28;   // a 16 px dot plus a transparent tap margin
 // ─────────────────────────────────────────────────────────────────────────────
 
 function buildPoliceIcon(size: number, hasBadge: boolean, selected: boolean): string {
-  const c    = COLORS.police;
+  const c    = pinColors('police');
   const r    = size / 2 - 2;
   const cx   = size / 2;
   const sw   = selected ? 2.5 : 1.5;
@@ -121,7 +118,7 @@ function buildPoliceIcon(size: number, hasBadge: boolean, selected: boolean): st
 
   ${hasBadge ? `
   <!-- Women's helpdesk badge -->
-  <circle cx="${size - 7}" cy="7" r="6" fill="${c.badge}" stroke="#0E1117" stroke-width="1.5"/>
+  <circle cx="${size - 7}" cy="7" r="6" fill="${c.badge}" stroke="${hexColor('canvas')}" stroke-width="1.5"/>
   <text x="${size - 7}" y="11" text-anchor="middle"
     font-size="7" font-family="system-ui" fill="white">♀</text>
   ` : ''}
@@ -130,19 +127,14 @@ function buildPoliceIcon(size: number, hasBadge: boolean, selected: boolean): st
   return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
 }
 
-/** One shared image per type: no filter, badge or glyph, so many stay cheap. */
+/** No filter, badge or glyph, so many stay cheap. */
 const compactIcon = (color: string): string => svgUrl(`
 <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
-  <circle cx="14" cy="14" r="7" fill="${color}" stroke="#F0F0F0" stroke-width="1.5"/>
+  <circle cx="14" cy="14" r="7" fill="${color}" stroke="${hexColor('pin-edge')}" stroke-width="1.5"/>
 </svg>`);
 
-const COMPACT_ICONS = {
-  police:   compactIcon(COLORS.police.stroke),
-  hospital: compactIcon(COLORS.hospital.stroke),
-} as const;
-
 function buildHospitalIcon(size: number, hasBadge: boolean, selected: boolean): string {
-  const c  = COLORS.hospital;
+  const c  = pinColors('hospital');
   const r  = size / 2 - 2;
   const cx = size / 2;
   const sw = selected ? 2.5 : 1.5;
@@ -171,7 +163,7 @@ function buildHospitalIcon(size: number, hasBadge: boolean, selected: boolean): 
 
   ${hasBadge ? `
   <!-- Emergency badge -->
-  <circle cx="${size - 7}" cy="7" r="6" fill="${c.badge}" stroke="#0E1117" stroke-width="1.5"/>
+  <circle cx="${size - 7}" cy="7" r="6" fill="${c.badge}" stroke="${hexColor('canvas')}" stroke-width="1.5"/>
   <text x="${size - 7}" y="11" text-anchor="middle"
     font-size="7" font-family="system-ui" fill="white">!</text>
   ` : ''}
@@ -186,36 +178,36 @@ function buildHospitalIcon(size: number, hasBadge: boolean, selected: boolean): 
 // ─────────────────────────────────────────────────────────────────────────────
 
 const IW_STYLES = {
-  container:   'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:#161B25;border:1px solid #1F2937;border-radius:12px;padding:14px 16px;min-width:220px;max-width:280px;',
+  container:   'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:rgb(var(--surface));border:1px solid rgb(var(--raised));border-radius:12px;padding:14px 16px;min-width:220px;max-width:280px;',
   header:      'display:flex;align-items:center;gap:10px;margin-bottom:10px;padding-right:18px;',
   icon:        'flex-shrink:0;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;',
-  name:        'font-size:14px;font-weight:600;color:#F0F0F0;line-height:1.3;',
+  name:        'font-size:14px;font-weight:600;color:rgb(var(--body));line-height:1.3;',
   badge:       'display:inline-block;font-size:10px;font-weight:500;padding:2px 6px;border-radius:8px;margin-right:4px;margin-bottom:4px;',
   badgeRow:    'display:flex;flex-wrap:wrap;margin-bottom:10px;',
-  row:         'display:flex;align-items:center;gap:8px;font-size:12px;color:#9CA3AF;margin-bottom:6px;',
-  value:       'color:#E5E7EB;font-weight:500;',
-  divider:     'border:none;border-top:1px solid #1F2937;margin:10px 0;',
+  row:         'display:flex;align-items:center;gap:8px;font-size:12px;color:rgb(var(--ink-400));margin-bottom:6px;',
+  value:       'color:rgb(var(--ink-200));font-weight:500;',
+  divider:     'border:none;border-top:1px solid rgb(var(--raised));margin:10px 0;',
   btnRow:      'display:flex;gap:8px;',
-  btnCall:     'flex:1;display:flex;align-items:center;justify-content:center;gap:5px;padding:8px;border-radius:8px;background:#1F2937;border:1px solid #374151;color:#E5E7EB;font-size:12px;font-weight:500;text-decoration:none;cursor:pointer;transition:background 0.15s;',
-  btnDir:      'flex:1;display:flex;align-items:center;justify-content:center;gap:5px;padding:8px;border-radius:8px;background:#4C3FA0;border:none;color:#fff;font-size:12px;font-weight:500;text-decoration:none;cursor:pointer;',
+  btnCall:     'flex:1;display:flex;align-items:center;justify-content:center;gap:5px;padding:8px;border-radius:8px;background:rgb(var(--raised));border:1px solid rgb(var(--popup-edge));color:rgb(var(--ink-200));font-size:12px;font-weight:500;text-decoration:none;cursor:pointer;transition:background 0.15s;',
+  btnDir:      'flex:1;display:flex;align-items:center;justify-content:center;gap:5px;padding:8px;border-radius:8px;background:rgb(var(--popup-cta));border:none;color:rgb(var(--on-accent));font-size:12px;font-weight:500;text-decoration:none;cursor:pointer;',
 } as const;
 
 function buildPopupHtml(service: EmergencyMarker, distanceStr: string): string {
   const isPolice    = service.type === 'police';
-  const accentColor = isPolice ? COLORS.police.stroke : COLORS.hospital.stroke;
-  const bgAccent    = isPolice ? 'rgba(74,111,165,0.15)' : 'rgba(224,92,92,0.15)';
+  const accentColor = cssColor(isPolice ? 'police' : 'bad');
+  const bgAccent    = withAlpha(accentColor, 0.15);
 
   const typeBadge = isPolice
-    ? `<span style="${IW_STYLES.badge}background:rgba(74,111,165,0.15);color:#4A6FA5">Police Station</span>`
-    : `<span style="${IW_STYLES.badge}background:rgba(224,92,92,0.15);color:#E05C5C">Hospital</span>`;
+    ? `<span style="${IW_STYLES.badge}background:rgb(var(--police) / 0.15);color:rgb(var(--police))">Police Station</span>`
+    : `<span style="${IW_STYLES.badge}background:rgb(var(--bad) / 0.15);color:rgb(var(--bad))">Hospital</span>`;
 
   const capabilityBadges = [
     isPolice && service.womensHelpdesk &&
-      `<span style="${IW_STYLES.badge}background:rgba(126,203,161,0.12);color:#7ECBA1">Women's Helpdesk</span>`,
+      `<span style="${IW_STYLES.badge}background:rgb(var(--good) / 0.12);color:rgb(var(--good))">Women's Helpdesk</span>`,
     service.is24hr &&
-      `<span style="${IW_STYLES.badge}background:rgba(244,166,66,0.12);color:#F4A642">24 hr</span>`,
+      `<span style="${IW_STYLES.badge}background:rgb(var(--fair) / 0.12);color:rgb(var(--fair))">24 hr</span>`,
     !isPolice && service.hasEmergencyWard &&
-      `<span style="${IW_STYLES.badge}background:rgba(224,92,92,0.12);color:#E05C5C">Emergency Ward</span>`,
+      `<span style="${IW_STYLES.badge}background:rgb(var(--bad) / 0.12);color:rgb(var(--bad))">Emergency Ward</span>`,
   ].filter(Boolean).join('');
 
   const iconSvg = isPolice
@@ -315,6 +307,7 @@ export default function EmergencyPin({
   onDeselect,
 }: EmergencyPinProps) {
   const { map, gl } = useMapContext();
+  useTheme();   // draw the pin again in the new colours
   const markerRef   = useRef<IconMarker | null>(null);
   const popupRef    = useRef<Popup | null>(null);
 
@@ -331,7 +324,7 @@ export default function EmergencyPin({
   const small = compact && !isSelected;
   const size  = isSelected ? MARKER_SIZE_SELECTED : small ? MARKER_SIZE_COMPACT : MARKER_SIZE_NORMAL;
   const url   = small
-    ? COMPACT_ICONS[service.type]
+    ? compactIcon(pinColors(service.type).stroke)
     : (isPolice ? buildPoliceIcon : buildHospitalIcon)(size, hasBadge, isSelected);
   const zIndex = isSelected ? 20 : isPolice ? 10 : 9;
   const icon = useRef({ url, size, zIndex });

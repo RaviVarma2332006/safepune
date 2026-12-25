@@ -30,6 +30,7 @@ import {
   type HeatmapPoint,
   type HeatmapType,
 } from '@/lib/maps-api';
+import { currentTheme, useTheme, type Theme } from '@/lib/theme';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — PALETTE (shared by the canvas and the legend)
@@ -70,7 +71,15 @@ const MAX_RADIUS_PX   = 220;
 const ALPHA_MIN       = 0.02;    // per-point alpha for the lightest point
 const ALPHA_RANGE     = 0.11;    // added for the heaviest point
 const TRANSPARENT_BELOW = 10;    // accumulated alpha (0–255) below this → invisible
-const MAX_OPACITY     = 215;     // cap so the map stays readable under the hottest spots
+/**
+ * How the accumulated alpha becomes opacity. The cap keeps the map readable
+ * under the hottest spots. On the light map the pale end of the ramp (cyan,
+ * yellow) would wash out, so it starts stronger there. Same colours in both.
+ */
+const OPACITY: Record<Theme, { start: number; slope: number; max: number }> = {
+  dark:  { start: 40, slope: 1.6, max: 215 },
+  light: { start: 85, slope: 1.6, max: 190 },
+};
 
 /** Metres per CSS pixel in Web Mercator at a latitude and MapLibre zoom (512 px tiles). */
 function metresPerPixel(lat: number, zoom: number): number {
@@ -79,6 +88,7 @@ function metresPerPixel(lat: number, zoom: number): number {
 
 interface HeatLayer {
   setData(points: HeatmapPoint[], maxWeight: number): void;
+  redraw(): void;
   remove(): void;
 }
 
@@ -146,6 +156,7 @@ function createHeatLayer(map: MapLibreMap): HeatLayer {
     ctx.globalAlpha = 1;
 
     // 2. Colour accumulated alpha through the palette.
+    const { start, slope, max } = OPACITY[currentTheme()];
     const img = ctx.getImageData(0, 0, cw, ch);
     const d = img.data;
     for (let i = 0; i < d.length; i += 4) {
@@ -156,7 +167,7 @@ function createHeatLayer(map: MapLibreMap): HeatLayer {
       d[i + 1] = palette[o + 1];
       d[i + 2] = palette[o + 2];
       // Fade in from the threshold so low density blends into the map.
-      d[i + 3] = Math.min(MAX_OPACITY, (a - TRANSPARENT_BELOW) * 1.6 + 40);
+      d[i + 3] = Math.min(max, (a - TRANSPARENT_BELOW) * slope + start);
     }
     ctx.putImageData(img, 0, 0);
   }
@@ -170,6 +181,7 @@ function createHeatLayer(map: MapLibreMap): HeatLayer {
       maxWeight = max > 0 ? max : 1;
       render();
     },
+    redraw: render,
     remove() {
       map.off('move', render);
       map.off('resize', render);
@@ -219,6 +231,10 @@ export default function HeatmapPage() {
     if (q.data) layerRef.current?.setData(q.data.points, q.data.maxWeight);
   }, [q.data, mapCtx]);
 
+  // The canvas is not part of the map style, so a theme change only needs a redraw.
+  const { theme } = useTheme();
+  useEffect(() => { layerRef.current?.redraw(); }, [theme]);
+
   const data         = q.data;
   const firstLoad    = q.isPending;
   const refetching   = q.isFetching && !q.isPending;
@@ -231,9 +247,9 @@ export default function HeatmapPage() {
       <div className="p-3">
         <div className="pointer-events-auto inline-flex flex-col gap-2 max-w-full">
           <div className="flex items-center gap-2">
-            <h1 className="text-sm font-semibold text-gray-100 px-1">Crime heatmap</h1>
+            <h1 className="text-sm font-semibold text-ink-100 px-1">Crime heatmap</h1>
             {refetching && (
-              <span className="w-3.5 h-3.5 rounded-full border-2 border-violet-500/30 border-t-violet-400 animate-spin"
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-accent-500/30 border-t-accent-400 animate-spin"
                 role="status" aria-label="Updating" />
             )}
           </div>
@@ -248,10 +264,10 @@ export default function HeatmapPage() {
                   onClick={() => setType(c.type)}
                   className={`h-8 px-3 rounded-full text-xs font-medium border backdrop-blur-md shadow-lg
                     transition-all flex-shrink-0
-                    focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500
                     ${active
-                      ? 'bg-[#161B25]/95 text-white border-[#FF2D95]/60'
-                      : 'bg-[#161B25]/80 text-gray-400 border-white/10 hover:border-white/20'}`}
+                      ? 'bg-surface/95 text-ink border-heat-pink/60'
+                      : 'bg-surface/80 text-ink-400 border-line/10 hover:border-line/20'}`}
                 >
                   {c.label}
                 </button>
@@ -263,18 +279,18 @@ export default function HeatmapPage() {
 
       {/* ── First-load spinner / error ───────────────────────────────── */}
       {firstLoad && (
-        <div className="self-center flex items-center gap-2 bg-[#161B25]/90 backdrop-blur-md
-          border border-white/10 rounded-full px-4 py-2" role="status">
-          <span className="w-4 h-4 rounded-full border-2 border-violet-500/30 border-t-violet-400 animate-spin" />
-          <span className="text-xs text-gray-400">Loading incident data…</span>
+        <div className="self-center flex items-center gap-2 bg-surface/90 backdrop-blur-md
+          border border-line/10 rounded-full px-4 py-2" role="status">
+          <span className="w-4 h-4 rounded-full border-2 border-accent-500/30 border-t-accent-400 animate-spin" />
+          <span className="text-xs text-ink-400">Loading incident data…</span>
         </div>
       )}
       {q.isError && !data && (
-        <div className="pointer-events-auto self-center max-w-xs text-center bg-[#161B25]/95 backdrop-blur-md
-          border border-white/10 rounded-2xl px-4 py-3" role="alert">
-          <p className="text-xs text-red-300/90">{describeMapsError(q.error)}</p>
+        <div className="pointer-events-auto self-center max-w-xs text-center bg-surface/95 backdrop-blur-md
+          border border-line/10 rounded-2xl px-4 py-3" role="alert">
+          <p className="text-xs text-danger-300/90">{describeMapsError(q.error)}</p>
           <button onClick={() => void q.refetch()}
-            className="mt-2 h-7 px-3 rounded-lg text-[11px] font-medium bg-white/[0.06] border border-white/10 text-gray-300">
+            className="mt-2 h-7 px-3 rounded-lg text-[11px] font-medium bg-overlay/[0.06] border border-line/10 text-ink-300">
             Try again
           </button>
         </div>
@@ -282,25 +298,25 @@ export default function HeatmapPage() {
 
       {/* ── Legend ───────────────────────────────────────────────────── */}
       <div className="p-3">
-        <div className="pointer-events-auto w-64 max-w-full rounded-2xl bg-[#161B25]
-          border border-white/10 shadow-xl px-4 py-3">
+        <div className="pointer-events-auto w-64 max-w-full rounded-2xl bg-surface
+          border border-line/10 shadow-xl px-4 py-3">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-gray-200">Incident density</p>
+            <p className="text-xs font-semibold text-ink-200">Incident density</p>
             {data?.includesSampleData && (
-              <span className="text-[10px] font-mono text-amber-400/90 bg-amber-400/[0.08]
-                px-1.5 py-0.5 rounded border border-amber-400/25"
+              <span className="text-[10px] font-mono text-warn-400/90 bg-warn-400/[0.08]
+                px-1.5 py-0.5 rounded border border-warn-400/25"
                 title="Includes synthetic demo data">
                 Sample data
               </span>
             )}
           </div>
           <div className="mt-2 h-2.5 rounded-full" style={{ background: LEGEND_GRADIENT }} aria-hidden="true" />
-          <div className="mt-1 flex justify-between text-[10px] text-gray-500">
+          <div className="mt-1 flex justify-between text-[10px] text-ink-500">
             <span>Lowest</span>
             <span>Highest concentration</span>
           </div>
           {data && (
-            <p className="mt-2 text-[11px] text-gray-400">
+            <p className="mt-2 text-[11px] text-ink-400">
               {data.count === 0
                 ? 'No incidents recorded for this filter.'
                 : <>{data.totalCases.toLocaleString('en-IN')} cases · {data.count} locations · last {data.windowMonths} months</>}

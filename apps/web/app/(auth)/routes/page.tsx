@@ -20,14 +20,15 @@ import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from 'rea
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
-import type { MapLayerMouseEvent } from 'maplibre-gl';
+import type { ExpressionSpecification, MapLayerMouseEvent } from 'maplibre-gl';
 
 import LocationAutocomplete, { type ResolvedPlace } from '@/components/forms/LocationAutocomplete';
 import { useMapContext, useOptionalMapContext } from '@/components/map/MapCanvas';
-import { addIconMarker, addLineOverlay, svgUrl, type LineSpec } from '@/components/map/map-overlays';
+import { addIconMarker, addLineOverlay, svgUrl, type IconMarker, type LineSpec } from '@/components/map/map-overlays';
 import { useHideMapControls } from '@/hooks/useHideMapControls';
 import { generateCorrelationId, getApiErrorMessage } from '@/lib/api-client';
 import { ROUTE_MODES, getRouteModes, getRouteQueueStatus, isRouteMode, suggestRoutes } from '@/lib/routes-api';
+import { SCORE_TOKENS, cssColor, fillColor, fillToken, hexColor, scoreColor, useTheme, withAlpha } from '@/lib/theme';
 import { useUserPosition } from '@/stores/map-store';
 import type {
   RouteOption,
@@ -59,12 +60,11 @@ const showPt  = (p: Pt) => `${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}`;
 const minutes = (s: number) => Math.max(1, Math.round(s / 60));
 const km      = (m: number) => (m / 1000).toFixed(1);
 
-const MUTED_ROUTE = '#6B7280';
 
 const TAG_STYLE: Record<RouteTag, { label: string; cls: string }> = {
-  safest:   { label: 'Safest',   cls: 'bg-teal-500/10 border-teal-500/30 text-teal-400' },
-  fastest:  { label: 'Fastest',  cls: 'bg-sky-500/10 border-sky-500/30 text-sky-400' },
-  balanced: { label: 'Balanced', cls: 'bg-violet-500/10 border-violet-500/30 text-violet-300' },
+  safest:   { label: 'Safest',   cls: 'bg-ok-500/10 border-ok-500/30 text-ok-400' },
+  fastest:  { label: 'Fastest',  cls: 'bg-info-500/10 border-info-500/30 text-info-400' },
+  balanced: { label: 'Balanced', cls: 'bg-accent-500/10 border-accent-500/30 text-accent-300' },
 };
 
 type ErrorKind = 'input' | 'down' | 'other';
@@ -108,12 +108,18 @@ function classifyError(error: unknown): { kind: ErrorKind; title: string; messag
 // SECTION 2 — MAP OVERLAY (polylines + markers on the shared MapCanvas)
 // ─────────────────────────────────────────────────────────────────────────────
 
-function pinUrl(fill: string, letter: string): string {
+function pinUrl(token: string, letter: string): string {
   return svgUrl(`
 <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
-  <circle cx="14" cy="14" r="12" fill="${fill}" stroke="#0E1117" stroke-width="3"/>
+  <circle cx="14" cy="14" r="12" fill="${hexColor(token)}" stroke="${hexColor('canvas')}" stroke-width="3"/>
   <text x="14" y="18.5" text-anchor="middle" font-family="Arial" font-size="12" font-weight="700" fill="#fff">${letter}</text>
 </svg>`);
+}
+
+/** Segments carry the API's score colour: draw it in the current theme's shade. */
+function segmentColor(): ExpressionSpecification {
+  const shades = Object.entries(SCORE_TOKENS).flatMap(([api, token]) => [api, hexColor(fillToken(token))]);
+  return ['match', ['get', 'color'], ...shades, ['get', 'color']] as unknown as ExpressionSpecification;
 }
 
 interface Pad { top: number; bottom: number; left: number; right: number }
@@ -128,6 +134,8 @@ interface RouteOverlayProps {
 
 function RouteOverlay({ data, selectedIdx, onSelect, getPadding }: RouteOverlayProps) {
   const { map, gl } = useMapContext();
+  const { theme }   = useTheme();
+  const pinsRef     = useRef<IconMarker[]>([]);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const paddingRef = useRef(getPadding);
@@ -174,16 +182,16 @@ function RouteOverlay({ data, selectedIdx, onSelect, getPadding }: RouteOverlayP
 
     const source = 'routes';
     const round  = { 'line-cap': 'round', 'line-join': 'round' } as const;
-    const overlay = addLineOverlay(map, source, lines, [
+    const overlay = addLineOverlay(map, source, lines, () => [
       { id: 'routes-muted', type: 'line', source, layout: round, filter: ['==', ['get', 'kind'], 'muted'],
-        paint: { 'line-color': MUTED_ROUTE, 'line-opacity': 0.6, 'line-width': 5 } },
+        paint: { 'line-color': hexColor('ink-500'), 'line-opacity': 0.6, 'line-width': 5 } },
       // Nearly invisible, wide: a finger-sized tap target for the muted routes.
       { id: 'routes-hit', type: 'line', source, layout: round, filter: ['==', ['get', 'kind'], 'muted'],
-        paint: { 'line-color': MUTED_ROUTE, 'line-opacity': 0.01, 'line-width': 20 } },
+        paint: { 'line-color': hexColor('ink-500'), 'line-opacity': 0.01, 'line-width': 20 } },
       { id: 'routes-casing', type: 'line', source, layout: round, filter: ['==', ['get', 'kind'], 'casing'],
-        paint: { 'line-color': '#0E1117', 'line-opacity': 0.9, 'line-width': 10 } },
+        paint: { 'line-color': hexColor('canvas'), 'line-opacity': 0.9, 'line-width': 10 } },
       { id: 'routes-segment', type: 'line', source, layout: round, filter: ['==', ['get', 'kind'], 'segment'],
-        paint: { 'line-color': ['get', 'color'], 'line-width': 6 } },
+        paint: { 'line-color': segmentColor(), 'line-width': 6 } },
     ]);
 
     const onRouteClick = (e: MapLayerMouseEvent) => {
@@ -198,14 +206,16 @@ function RouteOverlay({ data, selectedIdx, onSelect, getPadding }: RouteOverlayP
 
     const pins = [
       addIconMarker(gl, map, {
-        position: data.origin, url: pinUrl('#1D9E75', 'A'), width: 28, height: 28,
+        position: data.origin, url: pinUrl('score-safe', 'A'), width: 28, height: 28,
         title: `From: ${data.origin.name}`, zIndex: 10,
       }),
       addIconMarker(gl, map, {
-        position: data.destination, url: pinUrl('#E24B4A', 'B'), width: 28, height: 28,
+        position: data.destination, url: pinUrl('score-high-risk', 'B'), width: 28, height: 28,
         title: `To: ${data.destination.name}`, zIndex: 10,
       }),
     ];
+
+    pinsRef.current = pins;
 
     return () => {
       window.clearTimeout(fitTimer);
@@ -217,6 +227,13 @@ function RouteOverlay({ data, selectedIdx, onSelect, getPadding }: RouteOverlayP
       overlay.remove();
     };
   }, [data, selectedIdx, map, gl]);
+
+  // New theme: the lines come back by themselves (addLineOverlay), the pin images need new colours.
+  useEffect(() => {
+    const [from, to] = pinsRef.current;
+    from?.setIcon(pinUrl('score-safe', 'A'), 28, 28);
+    to?.setIcon(pinUrl('score-high-risk', 'B'), 28, 28);
+  }, [theme]);
 
   return null;
 }
@@ -238,7 +255,7 @@ interface RouteCardProps {
 }
 
 function RouteCard({ route, selected, onSelect }: RouteCardProps) {
-  const color = route.color;
+  const color = scoreColor(route.color);
 
   return (
     <button
@@ -247,17 +264,17 @@ function RouteCard({ route, selected, onSelect }: RouteCardProps) {
       data-testid="route-card"
       aria-label={`Route ${route.rank}: average safety ${route.avgScore}, minimum ${route.minScore}, ${km(route.distanceM)} km, ${minutes(route.durationS)} min`}
       className={`w-full text-left p-4 rounded-2xl border transition-all
-        focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
+        focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500
         ${selected
-          ? 'bg-[#161B25] border-violet-500/50 shadow-lg shadow-violet-500/10'
-          : 'bg-[#0E1117]/90 border-white/[0.07] hover:border-white/20'}`}
+          ? 'bg-surface border-accent-500/50 shadow-lg shadow-accent-500/10'
+          : 'bg-canvas/90 border-line/[0.07] hover:border-line/20'}`}
     >
       {/* Header row */}
       <div className="flex items-center justify-between mb-3 gap-2">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span
             className="text-[10px] font-bold font-mono px-2 py-0.5 rounded-full"
-            style={{ color, background: `${color}15`, border: `1px solid ${color}40` }}
+            style={{ color, background: withAlpha(color, 0.082), border: `1px solid ${withAlpha(color, 0.251)}` }}
             aria-hidden="true"
           >
             #{route.rank}
@@ -269,7 +286,7 @@ function RouteCard({ route, selected, onSelect }: RouteCardProps) {
           ))}
           {route.variant && (
             <span className="text-[10px] font-medium px-2 py-0.5 rounded-full border
-              bg-white/[0.04] border-white/10 text-gray-400"
+              bg-overlay/[0.04] border-line/10 text-ink-400"
               title="Generated by routing via a nearby detour point">
               Variant
             </span>
@@ -277,31 +294,31 @@ function RouteCard({ route, selected, onSelect }: RouteCardProps) {
         </div>
 
         <div className="text-right flex-shrink-0">
-          <span className="text-sm font-semibold text-white">{minutes(route.durationS)} min</span>
-          <span className="text-xs text-gray-600 ml-1.5">{km(route.distanceM)} km</span>
+          <span className="text-sm font-semibold text-ink">{minutes(route.durationS)} min</span>
+          <span className="text-xs text-ink-600 ml-1.5">{km(route.distanceM)} km</span>
         </div>
       </div>
 
       {/* Safety score bar */}
       <div className="mb-2.5">
         <div className="flex items-center justify-between mb-1.5">
-          <span className="text-xs text-gray-500">
+          <span className="text-xs text-ink-500">
             Safety score · <span style={{ color }}>{route.label}</span>
           </span>
           <span className="text-xs font-mono font-bold" style={{ color }}>
             {route.avgScore} avg · {route.minScore} min
           </span>
         </div>
-        <div className="h-2 bg-white/[0.05] rounded-full overflow-hidden">
+        <div className="h-2 bg-overlay/[0.05] rounded-full overflow-hidden">
           <div
             className="h-full rounded-full transition-all duration-700"
-            style={{ width: `${route.avgScore}%`, background: color }}
+            style={{ width: `${route.avgScore}%`, background: fillColor(color) }}
           />
         </div>
       </div>
 
       {route.minScore < 31 && (
-        <div className="flex items-center gap-1.5 text-[10px] text-red-400 mb-2.5">
+        <div className="flex items-center gap-1.5 text-[10px] text-danger-400 mb-2.5">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
             className="w-3 h-3 flex-shrink-0" aria-hidden="true">
@@ -312,7 +329,7 @@ function RouteCard({ route, selected, onSelect }: RouteCardProps) {
         </div>
       )}
 
-      <p className="text-xs text-gray-500 leading-relaxed">{route.summary}</p>
+      <p className="text-xs text-ink-500 leading-relaxed">{route.summary}</p>
     </button>
   );
 }
@@ -322,7 +339,7 @@ function RouteCard({ route, selected, onSelect }: RouteCardProps) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const PIN_ICON = (
-  <svg viewBox="0 0 24 24" fill="none" stroke="#E05C5C"
+  <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('bad')}
     strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4">
     <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z"/>
     <circle cx="12" cy="10" r="3"/>
@@ -518,16 +535,16 @@ function RoutesPageContent() {
       )}
 
       {/* ── Top panel: header + form ────────────────────────────────────── */}
-      <div ref={topRef} className="pointer-events-auto bg-[#0E1117]/95 backdrop-blur-md
-        border-b border-white/[0.06] shadow-xl">
+      <div ref={topRef} className="pointer-events-auto bg-canvas/95 backdrop-blur-md
+        border-b border-line/[0.06] shadow-xl">
         <div className="flex items-center gap-3 px-4 pt-4 pb-3">
           <button
             onClick={() => router.push('/dashboard')}
             aria-label="Back to map"
-            className="w-9 h-9 rounded-xl bg-white/[0.05] border border-white/10
-              flex items-center justify-center text-gray-400
-              hover:text-white transition-colors flex-shrink-0
-              focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+            className="w-9 h-9 rounded-xl bg-overlay/[0.05] border border-line/10
+              flex items-center justify-center text-ink-400
+              hover:text-ink transition-colors flex-shrink-0
+              focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
@@ -536,11 +553,11 @@ function RoutesPageContent() {
             </svg>
           </button>
           <div className="min-w-0 flex-1">
-            <h1 className="text-base font-semibold text-white">Safe route planner</h1>
+            <h1 className="text-base font-semibold text-ink">Safe route planner</h1>
             {formOpen || !data ? (
-              <p className="text-xs text-gray-500">Routes ranked by safety score</p>
+              <p className="text-xs text-ink-500">Routes ranked by safety score</p>
             ) : (
-              <p className="text-xs text-gray-400 truncate">
+              <p className="text-xs text-ink-400 truncate">
                 {originText || data.origin.name} → {destText || data.destination.name} · {modeLabel}
               </p>
             )}
@@ -548,9 +565,9 @@ function RoutesPageContent() {
           {!formOpen && data && (
             <button
               onClick={() => setFormOpen(true)}
-              className="h-8 px-3 rounded-lg text-xs font-medium border border-white/10
-                text-gray-300 hover:border-white/25 flex-shrink-0
-                focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+              className="h-8 px-3 rounded-lg text-xs font-medium border border-line/10
+                text-ink-300 hover:border-line/25 flex-shrink-0
+                focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
             >
               Edit
             </button>
@@ -587,10 +604,10 @@ function RoutesPageContent() {
                   disabled={locating}
                   aria-label="Use my location as the start"
                   title="Use my location"
-                  className="w-9 h-9 rounded-xl bg-white/[0.05] border border-white/10
-                    flex items-center justify-center text-violet-300
-                    hover:border-violet-500/40 transition-all disabled:opacity-50
-                    focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+                  className="w-9 h-9 rounded-xl bg-overlay/[0.05] border border-line/10
+                    flex items-center justify-center text-accent-300
+                    hover:border-accent-500/40 transition-all disabled:opacity-50
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
                 >
                   {locating ? (
                     <svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -609,10 +626,10 @@ function RoutesPageContent() {
                   onClick={swap}
                   aria-label="Swap origin and destination"
                   title="Swap"
-                  className="w-9 h-9 rounded-xl bg-white/[0.05] border border-white/10
-                    flex items-center justify-center text-gray-500
-                    hover:text-white hover:border-white/20 transition-all
-                    focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+                  className="w-9 h-9 rounded-xl bg-overlay/[0.05] border border-line/10
+                    flex items-center justify-center text-ink-500
+                    hover:text-ink hover:border-line/20 transition-all
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
                 >
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                     strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
@@ -625,7 +642,7 @@ function RoutesPageContent() {
                 </button>
               </div>
             </div>
-            {geoError && <p className="text-xs text-amber-400" role="alert">{geoError}</p>}
+            {geoError && <p className="text-xs text-warn-400" role="alert">{geoError}</p>}
 
             {/* Travel mode chips */}
             <div className="flex gap-2" role="group" aria-label="Travel mode">
@@ -636,10 +653,10 @@ function RoutesPageContent() {
                   aria-pressed={mode === m.id}
                   className={`flex-1 flex items-center justify-center gap-1.5
                     h-9 rounded-xl text-xs font-medium border transition-all
-                    focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500
                     ${mode === m.id
-                      ? 'bg-violet-600/15 border-violet-500/50 text-violet-300'
-                      : 'bg-white/[0.03] border-white/[0.06] text-gray-500 hover:border-white/20'}`}
+                      ? 'bg-accent-600/15 border-accent-500/50 text-accent-300'
+                      : 'bg-overlay/[0.03] border-line/[0.06] text-ink-500 hover:border-line/20'}`}
                 >
                   <span aria-hidden="true">{m.icon}</span>
                   {m.label}
@@ -653,10 +670,10 @@ function RoutesPageContent() {
               aria-label="Find safe routes"
               className={`w-full h-11 rounded-2xl font-semibold text-sm
                 flex items-center justify-center gap-2 transition-all
-                focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
+                focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500
                 ${!canSearch || isFetching
-                  ? 'bg-white/[0.05] border border-white/10 text-gray-600 cursor-not-allowed'
-                  : 'bg-violet-600 hover:bg-violet-500 text-white active:scale-[0.98]'}`}
+                  ? 'bg-overlay/[0.05] border border-line/10 text-ink-600 cursor-not-allowed'
+                  : 'bg-accent-600 hover:bg-accent-500 text-on-accent active:scale-[0.98]'}`}
             >
               {isFetching ? (
                 <>
@@ -691,17 +708,17 @@ function RoutesPageContent() {
 
         {isFetching && (
           <div className="flex flex-col gap-3" aria-live="polite" aria-busy="true">
-            <div className="text-xs text-gray-300 bg-[#0E1117]/90 rounded-xl px-3 py-2 border border-white/[0.07]">
-              <p className="font-semibold text-gray-200">Planning routes…</p>
+            <div className="text-xs text-ink-300 bg-canvas/90 rounded-xl px-3 py-2 border border-line/[0.07]">
+              <p className="font-semibold text-ink-200">Planning routes…</p>
               <p className="mt-0.5">{planningText(queueInfo)}</p>
               {slow && (
                 <div className="mt-2 flex items-center gap-3" role="status">
-                  <p className="text-amber-300">This is taking longer than usual (the routing service may be busy).</p>
+                  <p className="text-warn-300">This is taking longer than usual (the routing service may be busy).</p>
                   <button
                     onClick={retryPlanning}
-                    className="flex-shrink-0 h-8 px-3 rounded-lg text-xs font-medium border border-white/15
-                      text-gray-200 hover:border-white/30
-                      focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+                    className="flex-shrink-0 h-8 px-3 rounded-lg text-xs font-medium border border-line/15
+                      text-ink-200 hover:border-line/30
+                      focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
                   >
                     Retry
                   </button>
@@ -709,7 +726,7 @@ function RoutesPageContent() {
               )}
             </div>
             {[0, 1].map((i) => (
-              <div key={i} className="h-28 rounded-2xl bg-[#0E1117]/90 border border-white/[0.07] animate-pulse" />
+              <div key={i} className="h-28 rounded-2xl bg-canvas/90 border border-line/[0.07] animate-pulse" />
             ))}
           </div>
         )}
@@ -717,10 +734,10 @@ function RoutesPageContent() {
         {!isFetching && err && (
           <div
             role="alert"
-            className={`flex items-start gap-3 p-4 rounded-2xl border bg-[#0E1117]/95
-              ${err.kind === 'input' ? 'border-amber-500/30' : 'border-red-500/30'}`}
+            className={`flex items-start gap-3 p-4 rounded-2xl border bg-canvas/95
+              ${err.kind === 'input' ? 'border-warn-500/30' : 'border-danger-500/30'}`}
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke={err.kind === 'input' ? '#F4A642' : '#E05C5C'}
+            <svg viewBox="0 0 24 24" fill="none" stroke={cssColor(err.kind === 'input' ? 'fair' : 'bad')}
               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
               className="w-4 h-4 flex-shrink-0 mt-0.5" aria-hidden="true">
               <circle cx="12" cy="12" r="10"/>
@@ -728,20 +745,20 @@ function RoutesPageContent() {
               <line x1="12" y1="16" x2="12.01" y2="16"/>
             </svg>
             <div className="flex-1 min-w-0">
-              <p className={`text-sm font-semibold ${err.kind === 'input' ? 'text-amber-300' : 'text-red-300'}`}>{err.title}</p>
-              <p className="text-xs text-gray-400 mt-0.5 break-words">{err.message}</p>
+              <p className={`text-sm font-semibold ${err.kind === 'input' ? 'text-warn-300' : 'text-danger-300'}`}>{err.title}</p>
+              <p className="text-xs text-ink-400 mt-0.5 break-words">{err.message}</p>
               {err.kind !== 'input' && (
                 <button
                   onClick={() => void refetch()}
-                  className="mt-2 h-8 px-3 rounded-lg text-xs font-medium border border-white/15
-                    text-gray-200 hover:border-white/30
-                    focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+                  className="mt-2 h-8 px-3 rounded-lg text-xs font-medium border border-line/15
+                    text-ink-200 hover:border-line/30
+                    focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
                 >
                   Retry
                 </button>
               )}
               {err.kind === 'input' && !formOpen && (
-                <button onClick={() => setFormOpen(true)} className="mt-2 text-xs underline text-gray-300">
+                <button onClick={() => setFormOpen(true)} className="mt-2 text-xs underline text-ink-300">
                   Change places
                 </button>
               )}
@@ -750,22 +767,22 @@ function RoutesPageContent() {
         )}
 
         {!isFetching && !err && data && routes.length === 0 && (
-          <div className="p-4 rounded-2xl bg-[#0E1117]/95 border border-white/[0.07] text-sm text-gray-400">
+          <div className="p-4 rounded-2xl bg-canvas/95 border border-line/[0.07] text-sm text-ink-400">
             No routes were found between these places for {modeLabel.toLowerCase()}. Try another mode.
           </div>
         )}
 
         {!isFetching && !err && routes.length > 0 && (
           <>
-            <div className="flex items-center justify-between bg-[#0E1117]/90 rounded-xl px-3 py-1.5
-              border border-white/[0.07]">
-              <p className="text-[10px] font-medium text-gray-400 uppercase tracking-widest">
+            <div className="flex items-center justify-between bg-canvas/90 rounded-xl px-3 py-1.5
+              border border-line/[0.07]">
+              <p className="text-[10px] font-medium text-ink-400 uppercase tracking-widest">
                 {routes.length} route{routes.length !== 1 ? 's' : ''} · by average safety
               </p>
-              <p className="text-[10px] text-gray-600">tap a card or line</p>
+              <p className="text-[10px] text-ink-600">tap a card or line</p>
             </div>
             {data?.partial && (
-              <p className="text-[11px] text-amber-300/90 bg-[#0E1117]/90 rounded-xl px-3 py-1.5 border border-amber-500/20">
+              <p className="text-[11px] text-warn-300/90 bg-canvas/90 rounded-xl px-3 py-1.5 border border-warn-500/20">
                 Some stretches could not be checked just now, so these scores use fewer points than usual.
               </p>
             )}
@@ -785,9 +802,9 @@ function RoutesPageContent() {
                 target="_blank"
                 rel="noopener noreferrer"
                 className="w-full h-11 rounded-2xl font-semibold text-sm
-                  flex items-center justify-center gap-2 bg-[#0E1117]/95
-                  border border-violet-500/30 text-violet-400
-                  hover:bg-violet-600/10 transition-all"
+                  flex items-center justify-center gap-2 bg-canvas/95
+                  border border-accent-500/30 text-accent-400
+                  hover:bg-accent-600/10 transition-all"
                 aria-label="Open these places in Google Maps"
               >
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -804,18 +821,18 @@ function RoutesPageContent() {
         )}
 
         {!isFetching && !err && !data && (
-          <div className="flex items-center gap-3 p-4 rounded-2xl bg-[#0E1117]/90 border border-white/[0.07]">
-            <div className="w-10 h-10 rounded-xl bg-white/[0.04] border border-white/[0.08]
+          <div className="flex items-center gap-3 p-4 rounded-2xl bg-canvas/90 border border-line/[0.07]">
+            <div className="w-10 h-10 rounded-xl bg-overlay/[0.04] border border-line/[0.08]
               flex items-center justify-center flex-shrink-0" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#6B7280"
+              <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('ink-500')}
                 strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
                 <circle cx="12" cy="12" r="10"/>
                 <path d="M12 8v4l3 3"/>
               </svg>
             </div>
             <div>
-              <p className="text-sm font-medium text-gray-300">Enter a start and a destination in Pune</p>
-              <p className="text-xs text-gray-500 leading-relaxed">
+              <p className="text-sm font-medium text-ink-300">Enter a start and a destination in Pune</p>
+              <p className="text-xs text-ink-500 leading-relaxed">
                 SafePune suggests up to 3 routes, scores every stretch and ranks them by average safety.
               </p>
             </div>
