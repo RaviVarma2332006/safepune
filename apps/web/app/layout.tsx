@@ -4,6 +4,7 @@ import { Space_Grotesk, Inter, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 import Providers from './providers';
 import SwRegistration from '@/components/SwRegistration';
+import { THEME_COLOR, THEME_SCRIPT } from '@/lib/theme-script';
 
 const spaceGrotesk = Space_Grotesk({
   subsets:  ['latin'],
@@ -63,8 +64,12 @@ export const viewport: Viewport = {
   initialScale:    1,
   maximumScale:    1,
   userScalable:    false,
-  themeColor:      '#0E1117',
-  colorScheme:     'dark',
+  // For the system setting; ThemeSync corrects both when the user picks a theme.
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: THEME_COLOR.light },
+    { media: '(prefers-color-scheme: dark)',  color: THEME_COLOR.dark },
+  ],
+  colorScheme:     'light dark',   // the exact one is set with the theme in globals.css
   viewportFit:     'cover',
 };
 
@@ -76,9 +81,13 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      suppressHydrationWarning   // data-theme is set by THEME_SCRIPT before React starts
       className={`${spaceGrotesk.variable} ${inter.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="font-sans bg-[#0E1117] text-[#F0F0F0] overflow-x-hidden antialiased">
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
+      <body className="font-sans bg-canvas text-body overflow-x-hidden antialiased">
         <SwRegistration />
         <Providers>
           {children}

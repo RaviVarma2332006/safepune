@@ -10,18 +10,241 @@
 @import "tailwindcss/utilities";
 /* stylelint-enable at-rule-no-unknown */
 
-/* SafePune custom CSS properties — design tokens used throughout */
+/* ── Colour tokens ─────────────────────────────────────────────────────────────
+   The only place where the app's colours are defined, as "R G B" so that an
+   opacity can be added. Tailwind gets the same names from tailwind.config.js;
+   lib/theme.ts reads them for inline styles, marker images and the map.
+   <html data-theme> is set before the first paint (THEME_SCRIPT).
+   On light, text shades are darker so that they reach WCAG AA (4.5:1). */
 :root {
-  --sp-violet:  #7C5CFC;
-  --sp-teal:    #7ECBA1;
-  --sp-amber:   #F4A642;
-  --sp-red:     #E05C5C;
-  --sp-bg:      #0E1117;
-  --sp-surface: #161B25;
-  --sp-border:  #1F2937;
-  --sp-text:    #F0F0F0;
-  --sp-muted:   #6B7280;
+  color-scheme: dark;
 
+  /* Map app: surfaces */
+  --canvas:                 14 17 23;
+  --surface:                22 27 37;
+  --raised:                 31 41 55;
+  --overlay:                255 255 255;   /* tint over a surface: always with an opacity */
+  --line:                   255 255 255;   /* borders: always with an opacity */
+  --danger-panel:           42 21 21;
+  --warn-panel:             42 33 18;
+
+  /* Text */
+  --body:                   240 240 240;
+  --ink:                    255 255 255;
+  --ink-100:                243 244 246;
+  --ink-200:                229 231 235;
+  --ink-300:                209 213 219;
+  --ink-400:                156 163 175;
+  --ink-500:                107 114 128;
+  --ink-600:                75 85 99;
+  --ink-700:                55 65 81;
+  --on-accent:              255 255 255;   /* on filled buttons */
+
+  /* Accent (violet) */
+  --accent-200:             221 214 254;
+  --accent-300:             196 181 253;
+  --accent-400:             167 139 250;
+  --accent-500:             139 92 246;
+  --accent-600:             124 58 237;
+  --accent-icon:            155 143 255;
+  --accent-pale:            181 168 255;
+
+  /* Danger / SOS. 500 and 600 are fills; use danger-label for text */
+  --danger-200:             254 202 202;
+  --danger-300:             252 165 165;
+  --danger-400:             248 113 113;
+  --danger-500:             239 68 68;
+  --danger-600:             220 38 38;
+  --danger-label:           239 68 68;
+
+  /* Warning, success, info */
+  --warn-200:               253 230 138;
+  --warn-300:               252 211 77;
+  --warn-400:               251 191 36;
+  --warn-500:               245 158 11;
+  --warn-600:               217 119 6;
+  --ok-300:                 94 234 212;
+  --ok-400:                 45 212 191;
+  --ok-500:                 20 184 166;
+  --info-400:               56 189 248;
+  --info-500:               14 165 233;
+
+  /* Status colours (score rings, chips, SOS states) */
+  --good:                   126 203 161;
+  --fair:                   244 166 66;
+  --bad:                    224 92 92;
+  --police:                 74 111 165;
+  --police-pin:             26 32 53;
+  --hospital-pin:           26 18 18;
+  --pin-edge:               240 240 240;
+  --marker:                 14 17 23;   /* inside of a score marker */
+
+  /* Safety score, as sent by the API (see SCORE_TOKENS in lib/theme.ts) */
+  --score-very-safe:        15 110 86;
+  --score-safe:             29 158 117;
+  --score-moderate:         239 159 39;
+  --score-high-risk:        226 75 74;
+
+  /* The same colours for shapes (rings, bars, route lines): 3:1 is enough there, so light is brighter */
+  --good-fill:              126 203 161;
+  --fair-fill:              244 166 66;
+  --bad-fill:               224 92 92;
+  --score-very-safe-fill:   15 110 86;
+  --score-safe-fill:        29 158 117;
+  --score-moderate-fill:    239 159 39;
+  --score-high-risk-fill:   226 75 74;
+  --site-teal-fill:         15 196 167;
+  --site-amber-fill:        245 166 35;
+  --site-red-fill:          232 64 74;
+
+  /* Small parts */
+  --track:                  75 85 99;   /* switch that is off */
+  --dot:                    55 65 81;
+  --shade:                  0 0 0;   /* shadows */
+  --popup-cta:              76 63 160;
+  --popup-edge:             55 65 81;
+  --heat-pink:              255 45 149;
+
+  /* Landing page and the text pages (/learn-more, /privacy, /terms) */
+  --site-base:              6 12 31;
+  --site-card:              17 26 48;
+  --site-panel:             11 19 39;
+  --site-line:              30 45 77;
+  --site-hover:             30 45 77;
+  --site-fg:                232 237 248;
+  --site-body:              180 192 220;
+  --site-muted:             122 139 176;
+  --site-faint:             61 78 110;
+  --site-teal:              15 196 167;
+  --site-amber:             245 166 35;
+  --site-red:               232 64 74;
+  --site-red-soft:          255 143 150;
+  --brand:                  124 92 252;
+  --brand-soft:             166 141 254;
+  --brand-hover:            107 76 230;
+  --grid-line:              155 143 255;
+
+  --nav-shadow:        0 -4px 24px rgb(var(--shade) / 0.4);
+  --popup-shadow:      0 8px 24px rgb(var(--shade) / 0.5);
+  --card-hover-shadow: 0 12px 40px rgb(var(--shade) / 0.3);
+  --safe-button:       linear-gradient(135deg, rgb(var(--good) / 0.867), rgb(var(--good) / 0.667));
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  /* Map app: surfaces */
+  --canvas:                 247 245 248;
+  --surface:                255 255 255;
+  --raised:                 239 235 243;
+  --overlay:                42 31 74;
+  --line:                   42 31 74;
+  --danger-panel:           253 236 236;
+  --warn-panel:             253 242 223;
+
+  /* Text */
+  --body:                   27 22 38;
+  --ink:                    23 19 31;
+  --ink-100:                31 27 42;
+  --ink-200:                43 38 55;
+  --ink-300:                58 53 71;
+  --ink-400:                77 71 92;
+  --ink-500:                89 83 104;
+  --ink-600:                100 94 115;
+  --ink-700:                105 99 122;
+  --on-accent:              255 255 255;
+
+  /* Accent (violet) */
+  --accent-200:             91 33 182;
+  --accent-300:             109 40 217;
+  --accent-400:             111 47 214;
+  --accent-500:             116 68 228;
+  --accent-600:             124 58 237;
+  --accent-icon:            124 58 237;
+  --accent-pale:            109 40 217;
+
+  /* Danger / SOS. 500 and 600 are fills; use danger-label for text */
+  --danger-200:             143 29 29;
+  --danger-300:             169 27 27;
+  --danger-400:             176 26 26;
+  --danger-500:             210 43 43;
+  --danger-600:             220 38 38;
+  --danger-label:           185 28 28;
+
+  /* Warning, success, info */
+  --warn-200:               107 61 0;
+  --warn-300:               125 71 0;
+  --warn-400:               107 61 0;
+  --warn-500:               194 120 3;
+  --warn-600:               138 79 0;
+  --ok-300:                 15 107 100;
+  --ok-400:                 15 107 100;
+  --ok-500:                 13 138 126;
+  --info-400:               3 94 145;
+  --info-500:               14 165 233;
+
+  /* Status colours (score rings, chips, SOS states) */
+  --good:                   20 104 70;
+  --fair:                   156 74 0;
+  --bad:                    180 40 39;
+  --police:                 53 92 148;
+  --police-pin:             255 255 255;
+  --hospital-pin:           255 255 255;
+  --pin-edge:               255 255 255;
+  --marker:                 255 255 255;
+
+  /* Safety score, as sent by the API (see SCORE_TOKENS in lib/theme.ts) */
+  --score-very-safe:        15 110 86;
+  --score-safe:             12 107 76;
+  --score-moderate:         156 74 0;
+  --score-high-risk:        180 40 39;
+
+  /* The same colours for shapes (rings, bars, route lines): 3:1 is enough there, so light is brighter */
+  --good-fill:              26 138 92;
+  --fair-fill:              199 106 0;
+  --bad-fill:               216 58 58;
+  --score-very-safe-fill:   15 110 86;
+  --score-safe-fill:        23 137 95;
+  --score-moderate-fill:    199 106 0;
+  --score-high-risk-fill:   216 58 58;
+  --site-teal-fill:         14 148 130;
+  --site-amber-fill:        199 106 0;
+  --site-red-fill:          220 54 64;
+
+  /* Small parts */
+  --track:                  107 114 128;
+  --dot:                    201 195 212;
+  --shade:                  42 31 74;
+  --popup-cta:              76 63 160;
+  --popup-edge:             217 211 226;
+  --heat-pink:              214 18 122;
+
+  /* Landing page and the text pages (/learn-more, /privacy, /terms) */
+  --site-base:              247 245 248;
+  --site-card:              255 255 255;
+  --site-panel:             255 255 255;
+  --site-line:              227 221 235;
+  --site-hover:             241 236 247;
+  --site-fg:                27 22 38;
+  --site-body:              69 63 85;
+  --site-muted:             89 83 104;
+  --site-faint:             105 99 122;
+  --site-teal:              11 115 101;
+  --site-amber:             156 74 0;
+  --site-red:               192 38 47;
+  --site-red-soft:          180 35 45;
+  --brand:                  111 77 240;
+  --brand-soft:             91 59 214;
+  --brand-hover:            91 59 214;
+  --grid-line:              124 92 252;
+
+  --nav-shadow:        0 -2px 16px rgb(var(--shade) / 0.1);
+  --popup-shadow:      0 8px 24px rgb(var(--shade) / 0.22);
+  --card-hover-shadow: 0 12px 32px rgb(var(--shade) / 0.12);
+  --safe-button:       linear-gradient(135deg, rgb(var(--good)), rgb(var(--good) / 0.92));
+}
+
+:root {
   /* Map shell layout (app/(auth)). Below 768 px the bottom bar holds the SOS
      button; from 768 px there is no bar and a floating SOS button owns the
      bottom right corner. Offsets are built from these, so nothing sits under
@@ -46,8 +269,8 @@ html {
 }
 
 body {
-  background-color: var(--sp-bg);
-  color: var(--sp-text);
+  background-color: rgb(var(--canvas));
+  color: rgb(var(--body));
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -60,7 +283,7 @@ body {
 /* Custom scrollbar for Webkit browsers */
 ::-webkit-scrollbar       { width: 4px; height: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--sp-border); border-radius: 2px; }
+::-webkit-scrollbar-thumb { background: rgb(var(--raised)); border-radius: 2px; }
 
 /* Hide scrollbar utility (used on horizontal chip rows) */
 .scrollbar-none {
@@ -80,15 +303,15 @@ body {
 .sp-popup .maplibregl-popup-content {
   padding: 0;
   background: transparent;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--popup-shadow);
   border-radius: 12px;
 }
-.sp-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: #161B25; }
+.sp-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: rgb(var(--surface)); }
 .sp-popup .maplibregl-popup-close-button {
   width: 32px;
   height: 32px;
   font-size: 18px;
-  color: #9CA3AF;
+  color: rgb(var(--ink-400));
 }
 
 /* Custom lint rule to ignore unknown at-rules */

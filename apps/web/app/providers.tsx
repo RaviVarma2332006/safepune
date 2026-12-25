@@ -3,6 +3,7 @@
 
 import { useEffect, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import ThemeSync from '@/components/ThemeSync';
 import { useAuthStore } from '@/stores/auth-store';
 import { prefetchBatteryLevel } from '@/stores/sos-store';
 
@@ -28,6 +29,7 @@ export default function Providers({ children }: { children: ReactNode }) {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <ThemeSync />
       {children}
     </QueryClientProvider>
   );
