@@ -1,6 +1,37 @@
 # SafePune QA log
 
-Three runs are recorded here, newest first: the layout and logging fixes on the `maplibre` branch, the audit of that branch before them (both 2026-12-25), then the final QA, security sweep and demo rehearsal of the Google Maps version (2026-12-23).
+Four runs are recorded here, newest first: the light theme on the `theme` branch, the layout and logging fixes on the `maplibre` branch, the audit of that branch before them (both 2026-12-25), then the final QA, security sweep and demo rehearsal of the Google Maps version (2026-12-23).
+
+# Light theme and theme switch (2026-12-25)
+
+Branch `theme`. All colours moved into tokens (`app/globals.css`), a light set was added, and Light / Dark / System can be picked in the landing menu, the avatar menu on the map and Profile → Appearance. Tests ran in Chromium against the production build, at 1440x900 and 390x844.
+
+| Check | Result |
+|---|---|
+| Dark theme unchanged | Computed colours, borders, shadows and images of every element compared with the version before, on all screens. The remaining differences come from live data (hourly scores, chips switched on, GPS state) and from the new switch itself. |
+| Light contrast (axe-core) | 0 failures below WCAG AA on 53 screen and size combinations, including SOS active, fake call and resolved. Text on gradients or over the map, which axe can't decide, was checked by calculation or by eye. |
+| No flash, persistence | The first painted frame already has the right theme. The choice survives a reload, System follows the device setting while the page is open, other tabs follow, and blocked localStorage falls back to System. No hydration warnings. |
+| Map after switching | Route lines, route pins, the selected route, the heat layer, score markers and the selected pin are all still there, also after five quick switches. |
+| Tile server down | The map stays usable through a switch, and the streets load once the server answers. |
+| Whole flow | Landing → login → dashboard tap → heatmap chip → routes → report → profile → avatar menu → SOS idle: passes in both themes and both sizes. The login page was opened and a saved session used instead of a new code each time. |
+
+Found and fixed on the way:
+- On phones the new avatar menu opened behind the chip row, so "Profile" could not be tapped.
+- The production minifier broke the script that sets the theme before the first paint.
+- Amber text was unreadable on white (now `#9C4A00`). Rings, bars and route lines keep a brighter amber.
+
+The light map uses its own bundled palette over the same OpenFreeMap tiles, not OpenFreeMap's hosted "positron" style. It has the same licence and credit, and it still opens when the tile server is down.
+
+Dark pairs below AA, left as they were because the dark look was not to change (each is one token):
+
+| Text | Contrast |
+|---|---|
+| `ink-500` #6B7280, secondary text | 3.6 to 3.9 |
+| `ink-600` #4B5563, small labels | 2.3 to 2.5 |
+| `ink-700` #374151, faintest labels | 1.5 to 1.7 |
+| `brand` #7C5CFC as text on navy; white on it | 3.6 to 4.4; 4.38 |
+| Landing red as text; white on it | 4.0 to 4.3; 3.98 |
+| Landing faint text #3D4E6E | 2.32 |
 
 # Fixes after the `maplibre` audit (2026-12-25)
 
@@ -261,7 +292,7 @@ Found and fixed during this check: Retry first used `refetch({ cancelRefetch: tr
 |---|---|---|
 | K1 | Fixed (see the follow-up). Under extreme load (DB starved) a route answer can be `partial` (yellow note) or a typed 503 ("Safety scores unavailable"), never a generic 500. | Click **Retry**; use a warmed pair (`npm run preflight -- --warm`). Don't run builds during the demo. |
 | K2 | On touch devices the first SOS hold right after the SOS page opens is sometimes ignored (ring does not fill); seen in 2 of 3 emulated runs, not seen with a mouse. | Release and hold again until the red ring fills. Present SOS on the laptop. |
-| K3 | Fixed: the map now uses MapLibre GL JS, so Google's billing dialog and watermark are gone. If the free tile server is unreachable the map background is plain dark. | Carry on: every feature still works, and the streets appear once the server answers. |
+| K3 | Fixed: the map now uses MapLibre GL JS, so Google's billing dialog and watermark are gone. If the free tile server is unreachable the map background is plain. | Carry on: every feature still works, and the streets appear once the server answers. |
 | K4 | Many route requests at once now queue (2 planned at a time). The page shows "Waiting for the route planner: N requests ahead of you", and after 20 s a Retry. The client gives up at 30 s. | Plan one route at a time; use the warmed pairs (cached, no queue). |
 | K5 | After logging out, one aborted background request to `/login?…&expired=1` appears in the network panel. | None needed; the user sees the normal login page. |
 | K6 | OTP limits: 5 codes per phone per hour, 60 s cooldown, 10 per network per hour (in-memory). | `npm run demo:reset` clears per-phone limits; restart `npm run dev` to clear the per-network one. |
