@@ -125,6 +125,7 @@ Restart `npm run dev` after changing an env file. `NEXT_PUBLIC_*` values are inl
 | `npm run check` | API `tsc --noEmit`, web `tsc --noEmit`, then the API Jest tests |
 | `npm test -w safepune-api` | API Jest tests only. The auth hardening suite needs Docker; `SKIP_DB_TESTS=1` skips it. Works without `apps/api/.env` (test defaults are filled in by `jest.setup-env.js`) |
 | `npm run check:case -w safepune-web` | Self-check of the snake_case/camelCase conversion (needs Node 22.18 or newer) |
+| `npm run check:report -w safepune-web` | Self-check of the report request body, including the anonymous flag (same Node version) |
 | `npm run preflight` | Pre-demo checks against the running stack |
 | `NEXT_DIST_DIR=.next-build npm run build -w safepune-web` | Production web build into a separate folder, safe while the dev server runs |
 

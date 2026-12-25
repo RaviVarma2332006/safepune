@@ -9,6 +9,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "check:case": "node --no-warnings scripts/check-case.mjs",
+    "check:report": "node --no-warnings scripts/check-report-payload.mjs",
     "check:auth-flow": "node --no-warnings scripts/check-auth-flow.mjs"
   },
   "dependencies": {

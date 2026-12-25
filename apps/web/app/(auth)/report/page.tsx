@@ -20,10 +20,12 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import axios from 'axios';
 
+import Toggle from '@/components/ui/Toggle';
 import { useHideMapControls } from '@/hooks/useHideMapControls';
 import { usePlaceSearch, SEARCH_MIN_CHARS } from '@/hooks/usePlaceSearch';
 import { getApiErrorMessage, getApiFieldErrors, isApiError } from '@/lib/api-client';
 import { describeMapsError, reverseGeocode, type PlaceResult } from '@/lib/maps-api';
+import { buildReportPayload } from '@/lib/report-payload';
 import { createReport, REPORT_TYPES, type ReportType } from '@/lib/reports-api';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -323,16 +325,7 @@ function ReportPageContent() {
 
     setLoading(true);
     try {
-      const { report } = await createReport({
-        reportType:   type,
-        severity,
-        description:  desc.trim() || null,
-        lat:          place.lat,
-        lng:          place.lng,
-        occurredAt:   new Date(when).toISOString(),
-        locationText: place.name ? place.name.slice(0, 200) : null,
-        isAnonymous:  anonymous,
-      });
+      const { report } = await createReport(buildReportPayload({ type, severity, desc, when, anonymous, place }));
       try { sessionStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ }
       setSubmitted({ id: report.id, lat: place.lat, lng: place.lng, name: place.name });
     } catch (err) {
@@ -533,30 +526,14 @@ function ReportPageContent() {
         </div>
 
         {/* Anonymous toggle */}
-        <div className="flex items-center justify-between p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06]">
+        <div className="flex items-center justify-between gap-4 p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06]">
           <div>
             <p className="text-sm font-medium text-gray-300" id="anon-label">Submit anonymously</p>
             <p className="text-xs text-gray-600 mt-0.5">
               Your name is never shown publicly. Moderators can still act on abuse.
             </p>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={anonymous}
-            aria-labelledby="anon-label"
-            onClick={() => setAnonymous((a) => !a)}
-            className={`relative w-11 h-6 rounded-full transition-colors flex-shrink-0
-              focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500
-              ${anonymous ? 'bg-violet-600' : 'bg-white/10'}`}
-          >
-            <span
-              className={`absolute top-1 w-4 h-4 rounded-full bg-white
-                transition-transform duration-200
-                ${anonymous ? 'translate-x-6' : 'translate-x-1'}`}
-              aria-hidden="true"
-            />
-          </button>
+          <Toggle checked={anonymous} onChange={setAnonymous} labelledBy="anon-label" statusLabel="Anonymous" />
         </div>
 
         {formError && (
