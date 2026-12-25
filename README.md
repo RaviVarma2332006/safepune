@@ -8,7 +8,7 @@ Signed-in users also get an SOS flow. It sends an alert with the user's live loc
 
 ```
  Browser (Next.js 14 PWA, :3000)
-   │  Google Maps JS (libraries=geometry) for the map only
+   │  MapLibre GL JS for the map (OpenFreeMap tiles, OpenStreetMap data)
    │  REST + cookies (access_token / refresh_token, httpOnly)   Socket.IO (SOS updates)
    ▼
  API (Express + TypeScript, :5000, /api/v1/*)
@@ -27,7 +27,6 @@ Signed-in users also get an SOS flow. It sends an alert with the user's live loc
 
 - Node.js 18 or newer (`engines` in `package.json`; developed on Node 24). npm 10.
 - Docker Desktop, for Postgres/PostGIS and Redis.
-- Optional: a Google Maps JavaScript API key for the map tiles (see Known limitations).
 
 ## Setup from a fresh clone
 
@@ -36,7 +35,6 @@ cp apps/api/.env.example apps/api/.env
 cp apps/web/.env.example apps/web/.env.local
 # edit apps/api/.env: set JWT_SECRET to a random value of at least 32 characters, e.g.
 #   node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
-# edit apps/web/.env.local: set NEXT_PUBLIC_GOOGLE_MAPS_KEY
 
 docker compose up -d        # starts safepune-db and safepune-redis
 npm install
@@ -114,7 +112,6 @@ Every variable is listed with a comment in [apps/api/.env.example](apps/api/.env
 | `ROUTING_PROVIDER` | api | `osm` (public Valhalla, default) or `google` (Routes API, needs billing) |
 | `GEOCODER_USER_AGENT` | api | User-Agent sent to Photon/Nominatim |
 | `NEXT_PUBLIC_API_URL` | web | API base URL (`http://localhost:5000/api`) |
-| `NEXT_PUBLIC_GOOGLE_MAPS_KEY` | web | Browser key for the Maps JavaScript API |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | web | Google Sign-In client id; empty hides the "Continue with Google" button |
 
 Restart `npm run dev` after changing an env file. `NEXT_PUBLIC_*` values are inlined at build time.
@@ -133,7 +130,7 @@ Web linting is not configured: there is no ESLint config, so `next lint` would o
 
 ## Known limitations
 
-- **Maps watermark.** Without billing on the Google Cloud project, the map shows a "for development purposes only" watermark.
+- **Public map tiles.** The map background comes from the free OpenFreeMap server, which has no uptime guarantee. If it is down, the map stays plain dark, and scores, pins, routes, the heatmap and SOS keep working.
 - **Sample data.** The crime and heatmap data is synthetic: 558 generated incidents plus a few hand-written seed records. It is not real Pune police data, and the scores are only as good as this data.
 - **Public routing and search servers.** Routing uses the public Valhalla server, and search uses the public Photon and Nominatim instances. They have fair-use limits and are not meant for production traffic. The Google Routes provider exists but needs billing.
 - **SMS and email.** In development, SMS messages (OTP codes and SOS alerts) and OTP emails are printed to the API console and not sent. `EMAIL_PROVIDER=smtp` needs nodemailer installed (`npm i nodemailer -w safepune-api`); it is loaded only when used.
@@ -146,7 +143,6 @@ Web linting is not configured: there is no ESLint config, so `next lint` would o
 - **OTP limits.** At most 5 codes per phone (or email address) per hour, one per minute, and 10 per network per hour. `npm run demo:reset` clears the per-phone limits; the per-network limit lives in the API process and resets when `npm run dev` restarts.
 - **Slow public servers.** Route suggestions call the public Valhalla server one request per second. Each API process plans 2 routes at a time and queues the rest (the page shows the position), so with many people planning at once a request can wait 20–30 s; the page offers Retry after 20 s and gives up at 30 s. The queue is per process, so with several API instances each has its own.
 - **Build needs internet.** The web build downloads its Google Fonts at build time (`next/font/google`); an offline build fails.
-- **Billing dialog on phones.** Without billing, Google shows a "can't load Google Maps correctly" dialog; on a phone the app's top bar covers the top of its OK button (tap its lower edge).
 - **Offline.** The service worker only caches the offline page and static assets. The map, scores and SOS need a network connection; the offline page offers "Call 112" instead.
 
 ## More

@@ -146,7 +146,7 @@ Found and fixed during this check: Retry first used `refetch({ cancelRefetch: tr
 |---|---|---|
 | K1 | Fixed (see the follow-up). Under extreme load (DB starved) a route answer can be `partial` (yellow note) or a typed 503 ("Safety scores unavailable"), never a generic 500. | Click **Retry**; use a warmed pair (`npm run preflight -- --warm`). Don't run builds during the demo. |
 | K2 | On touch devices the first SOS hold right after the SOS page opens is sometimes ignored (ring does not fill); seen in 2 of 3 emulated runs, not seen with a mouse. | Release and hold again until the red ring fills. Present SOS on the laptop. |
-| K3 | Google's "This page can't load Google Maps correctly" dialog (no billing). On a phone the app's top bar covers the upper half of its OK button. | Click OK (on a phone tap its lower edge). The map and all features keep working. |
+| K3 | Fixed: the map now uses MapLibre GL JS, so Google's billing dialog and watermark are gone. If the free tile server is unreachable the map background is plain dark. | Carry on: every feature still works, and the streets appear once the server answers. |
 | K4 | Many route requests at once now queue (2 planned at a time). The page shows "Waiting for the route planner: N requests ahead of you", and after 20 s a Retry. The client gives up at 30 s. | Plan one route at a time; use the warmed pairs (cached, no queue). |
 | K5 | After logging out, one aborted background request to `/login?…&expired=1` appears in the network panel. | None needed; the user sees the normal login page. |
 | K6 | OTP limits: 5 codes per phone per hour, 60 s cooldown, 10 per network per hour (in-memory). | `npm run demo:reset` clears per-phone limits; restart `npm run dev` to clear the per-network one. |

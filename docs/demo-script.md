@@ -9,7 +9,7 @@
 2. `npm run dev` in the repo root. Wait for `Ready` from web and the API's "Health" line.
 3. `npm run demo:reset`: clears OTP limits for the demo phones, cancels any open SOS, removes `[TEST]` reports, restores Ananya's contacts and language.
 4. `npm run preflight -- --warm`: every line must say PASS. `--warm` first runs `npm run demo:warm` (about 1–1.5 minutes), which requests, one after another, the three route pairs below for the current hour and the next 5 hours, the score at Shivajinagar and every heatmap chip, and keeps those cached for 6 hours. So the demo never waits on routing. Run it again if the demo starts more than 5 hours later.
-5. Open http://localhost:3000/dashboard once and wait for the map, so the pages are compiled before the demo. Do the same for `/heatmap` and `/routes`. Click **OK** on the Google "can't load Google Maps correctly" dialog if it appears.
+5. Open http://localhost:3000/dashboard once and wait for the map, so the pages are compiled before the demo. Do the same for `/heatmap` and `/routes`.
 
 Warmed route pairs (walking, pick the suggestion with exactly this name):
 
@@ -44,7 +44,7 @@ After the demo: `npm run demo:reset`.
 | What you see | Cause | Do this |
 |---|---|---|
 | `preflight` FAIL on the Docker or Redis lines, or the API logs `ECONNREFUSED 5432/6379` | Docker Desktop not running, containers stopped | Start Docker Desktop, `docker compose up -d`, wait 10 s, `npm run preflight` again. If the API had started without them, stop `npm run dev` (Ctrl+C) and start it again. |
-| Google dialog "This page can't load Google Maps correctly" and a "For development purposes only" watermark | The Google Cloud project has no billing; expected | Click **OK** and continue; say "development key without billing". The map, markers and routes still work. On a phone the app's top bar covers the upper half of the OK button: tap its lower edge. |
+| The map background is plain dark, with no streets or names | The free map tile server (OpenFreeMap) is slow or unreachable | Carry on: scores, pins, routes, the heatmap and SOS still work. The streets appear by themselves once the server answers. |
 | Search suggestions stay on "Searching…" | Public Photon server slow or rate-limiting | Wait up to 20 s once. Search falls back to Nominatim automatically. Or use one of the warmed pairs above. |
 | "Planning routes…" stays, with "Waiting for the route planner: N requests ahead of you" | Other route requests are being planned first (at most 2 at a time; the public Valhalla server allows 1 request/s) | Wait; the line counts down. After 20 s "This is taking longer than usual" and a **Retry** button appear: Retry cancels and asks again (it rejoins the end of the queue). Better: switch to a warmed pair, which never waits. |
 | "Planning took too long", "Route planner is busy", "Routing service is down" or "Safety scores unavailable" | The request waited 30 s, the queue is full (20 waiting), Valhalla is down, or the database is overloaded | Click **Retry** once. If it fails again, use a warmed pair (cached, no routing or scoring needed) or skip to the Report step and come back. |

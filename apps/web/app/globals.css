@@ -58,6 +58,22 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Map popup (EmergencyPin): the card inside brings its own background */
+.sp-popup { z-index: 60; }
+.sp-popup .maplibregl-popup-content {
+  padding: 0;
+  background: transparent;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  border-radius: 12px;
+}
+.sp-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: #161B25; }
+.sp-popup .maplibregl-popup-close-button {
+  width: 32px;
+  height: 32px;
+  font-size: 18px;
+  color: #9CA3AF;
+}
+
 /* Custom lint rule to ignore unknown at-rules */
 /* VS Code settings must not be placed in CSS files. If your editor
    warns about unknown @-rules like @tailwind, configure the

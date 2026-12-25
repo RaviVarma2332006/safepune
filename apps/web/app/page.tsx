@@ -10,8 +10,6 @@
  * Dependencies (install if not already present):
  *   npm install axios
  *
- * Google Maps API key: set NEXT_PUBLIC_GOOGLE_MAPS_KEY in .env.local
- *
  * Usage: Copy this file to app/page.jsx in your Next.js project.
  * The component is self-contained and uses Tailwind CSS utility classes.
  */

@@ -1,6 +1,9 @@
 /**
- * SafePune — MapCanvas (Fixed)
+ * SafePune — MapCanvas (MapLibre GL JS)
  * FILE: apps/web/components/map/MapCanvas.tsx
+ *
+ * The only place that loads maplibre-gl and creates a map. Pages get both
+ * through useMapContext() / useOptionalMapContext().
  */
 'use client';
 
@@ -13,8 +16,15 @@ import React, {
   useCallback,
   type ReactNode,
 } from 'react';
+import type { Map as MapLibreMap, VectorTileSource } from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
 
+import { BASEMAP_SOURCE, BASEMAP_URL, DARK_STYLE } from '@/lib/map-style';
 import {
+  DEFAULT_ZOOM,
+  DETAIL_ZOOM,
+  PUNE_BOUNDS,
+  PUNE_CENTER,
   setMapInstance,
   useMapStore,
   type ViewportBounds,
@@ -24,9 +34,12 @@ import {
 // SECTION 1 — MAP CONTEXT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** The maplibre-gl module (loaded on demand, browser only). */
+export type MapLibre = typeof import('maplibre-gl');
+
 interface MapContextValue {
-  map:    google.maps.Map;
-  google: typeof window.google;
+  map: MapLibreMap;
+  gl:  MapLibre;
 }
 
 const MapContext = createContext<MapContextValue | null>(null);
@@ -51,87 +64,19 @@ export function useOptionalMapContext(): MapContextValue | null {
 // SECTION 2 — CONSTANTS
 // ─────────────────────────────────────────────────────────────────────────────
 
-const PUNE_CENTER   = { lat: 18.5204, lng: 73.8567 };
-const DEFAULT_ZOOM  = 13;
-const PUNE_BOUNDS   = { north: 18.63, south: 18.43, east: 73.99, west: 73.73 };
-// Inlined by Next.js at build time; set in apps/web/.env.local (see .env.example).
-const GOOGLE_API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_KEY ?? '';
-
-const DARK_MAP_STYLE = [
-  { elementType: 'geometry',           stylers: [{ color: '#0E1117' }] },
-  { elementType: 'labels.text.fill',   stylers: [{ color: '#4B5563' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#0E1117' }] },
-  { featureType: 'road',               elementType: 'geometry',         stylers: [{ color: '#161B25' }] },
-  { featureType: 'road',               elementType: 'geometry.stroke',  stylers: [{ color: '#1F2937' }] },
-  { featureType: 'road',               elementType: 'labels.text.fill', stylers: [{ color: '#374151' }] },
-  { featureType: 'road.highway',       elementType: 'geometry',         stylers: [{ color: '#1F2937' }] },
-  { featureType: 'road.highway',       elementType: 'geometry.stroke',  stylers: [{ color: '#374151' }] },
-  { featureType: 'road.highway',       elementType: 'labels.text.fill', stylers: [{ color: '#4B5563' }] },
-  { featureType: 'water',              elementType: 'geometry',         stylers: [{ color: '#0A0D13' }] },
-  { featureType: 'water',              elementType: 'labels.text.fill', stylers: [{ color: '#1F2937' }] },
-  { featureType: 'landscape',          elementType: 'geometry',         stylers: [{ color: '#111827' }] },
-  { featureType: 'poi.park',           elementType: 'geometry',         stylers: [{ color: '#0D1B14' }] },
-  { featureType: 'poi',                elementType: 'labels',           stylers: [{ visibility: 'off' }] },
-  { featureType: 'poi.business',       stylers:                         [{ visibility: 'off' }] },
-  { featureType: 'transit',            elementType: 'geometry',         stylers: [{ color: '#161B25' }] },
-];
+/** How far past Pune the view may go: room for panels and wide screens. */
+const PAN_MARGIN_DEG = 0.15;
+const BASEMAP_RETRY_MS = 5000;
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 3 — INLINE MAPS LOADER
-// Does NOT depend on lib/googleMaps.js — loads the script directly.
+// SECTION 3 — LOADER
 // ─────────────────────────────────────────────────────────────────────────────
 
-let _mapsPromise: Promise<typeof window.google> | null = null;
-
-function loadMapsScript(): Promise<typeof window.google> {
-  if (typeof window === 'undefined') {
-    return Promise.reject(new Error('SSR'));
-  }
-
-  if (typeof window.google !== 'undefined' && window.google.maps?.Map) {
-    return Promise.resolve(window.google);
-  }
-
-  if (_mapsPromise) return _mapsPromise;
-
-  _mapsPromise = new Promise((resolve, reject) => {
-    // Check if already in DOM
-    const existing = document.querySelector(
-      'script[src*="maps.googleapis.com/maps/api/js"]'
-    );
-
-    if (existing) {
-      const check = setInterval(() => {
-        if (typeof window.google !== 'undefined' && window.google.maps?.Map) {
-          clearInterval(check);
-          resolve(window.google);
-        }
-      }, 100);
-      return;
-    }
-
-    const script = document.createElement('script');
-    // No `places`: search and reverse geocoding are server-side (GET /maps/search, /maps/reverse).
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_API_KEY}&libraries=geometry&v=weekly`;
-    script.async = true;
-    script.defer = true;
-
-    script.onload = () => {
-      console.log('[MapCanvas] ✅ Google Maps loaded');
-      resolve(window.google);
-    };
-
-    script.onerror = () => {
-      _mapsPromise = null;
-      console.error('[MapCanvas] ❌ Google Maps failed to load');
-      reject(new Error('Google Maps script failed to load'));
-    };
-
-    document.head.appendChild(script);
-    console.log('[MapCanvas] Loading Google Maps script...');
-  });
-
-  return _mapsPromise;
+function describeLoadError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/webgl/i.test(msg)) return 'This browser has WebGL turned off, which the map needs.';
+  if (/chunk/i.test(msg)) return 'Could not download the map. Check your connection and try again.';
+  return msg;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -261,9 +206,8 @@ interface MapCanvasProps {
   className?:           string;
   initialCenter?:       { lat: number; lng: number };
   initialZoom?:         number;
-  onMapReady?:          (map: google.maps.Map) => void;
+  onMapReady?:          (map: MapLibreMap) => void;
   onViewportChange?:    (bounds: ViewportBounds, zoom: number) => void;
-  showFullscreenControl?: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -279,140 +223,134 @@ export default function MapCanvas({
   initialZoom,
   onMapReady,
   onViewportChange,
-  showFullscreenControl = true,
 }: MapCanvasProps) {
-  const containerRef      = useRef<HTMLDivElement>(null);
-  const mapRef            = useRef<google.maps.Map | null>(null);
-  const idleListenerRef   = useRef<google.maps.MapsEventListener | null>(null);
-  const viewportTimerRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef       = useRef<MapLibreMap | null>(null);
 
   const [loadState,    setLoadState]    = useState<LoadState>('loading-api');
   const [errorMsg,     setErrorMsg]     = useState('');
-  const [googleNs,     setGoogleNs]     = useState<typeof window.google | null>(null);
+  const [attempt,      setAttempt]      = useState(0);
   const [contextValue, setContextValue] = useState<MapContextValue | null>(null);
 
-  const { onViewportChange: storeViewportChange, setIsMapLoading } =
-    useMapStore.getState();
   const controlsHidden = useMapStore((s) => s.mapControlsHidden);
 
-  // ── Load the API ──────────────────────────────────────────────────────────
+  // The map outlives re-renders: always call the latest callbacks.
+  const callbacksRef = useRef({ onMapReady, onViewportChange });
+  callbacksRef.current = { onMapReady, onViewportChange };
 
-  const initApi = useCallback(async () => {
+  // ── Load the library, create the map; destroy it on unmount ───────────────
+
+  useEffect(() => {
+    let cancelled = false;
+    let map: MapLibreMap | null = null;
+    let viewportTimer: ReturnType<typeof setTimeout> | undefined;
+    let retryTimer:    ReturnType<typeof setTimeout> | undefined;
+    const store = useMapStore.getState();
+
     setLoadState('loading-api');
     setErrorMsg('');
 
-    try {
-      console.log('[MapCanvas] Starting Google Maps load...');
-      const g = await loadMapsScript();
-      console.log('[MapCanvas] Google namespace ready:', !!g?.maps);
-      setGoogleNs(g);
+    const start = async () => {
+      const gl = await import('maplibre-gl');
+      if (cancelled || !containerRef.current) return;
       setLoadState('loading-map');
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unknown error';
-      console.error('[MapCanvas] Failed to load:', msg);
-      setLoadState('error');
-      setErrorMsg(msg);
-    }
-  }, []);
 
-  useEffect(() => {
-    initApi();
-  }, [initApi]);
+      const m = new gl.Map({
+        container: containerRef.current,
+        style:     DARK_STYLE,
+        center:    initialCenter ?? PUNE_CENTER,
+        zoom:      initialZoom   ?? DEFAULT_ZOOM,
+        minZoom:   10,
+        maxZoom:   18,
+        maxBounds: [
+          [PUNE_BOUNDS.west - PAN_MARGIN_DEG, PUNE_BOUNDS.south - PAN_MARGIN_DEG],
+          [PUNE_BOUNDS.east + PAN_MARGIN_DEG, PUNE_BOUNDS.north + PAN_MARGIN_DEG],
+        ],
+        attributionControl: false,   // rendered below, above the bottom nav
+        dragRotate:         false,
+        pitchWithRotate:    false,
+        touchPitch:         false,
+        renderWorldCopies:  false,
+      });
+      map = m;
+      mapRef.current = m;
+      m.touchZoomRotate.disableRotation();
+      m.keyboard.disableRotation();
 
-  // ── Create the map once the API is ready ──────────────────────────────────
+      const reportViewport = () => {
+        clearTimeout(viewportTimer);
+        viewportTimer = setTimeout(() => {
+          const b = m.getBounds();
+          const viewport: ViewportBounds = {
+            north: b.getNorth(), south: b.getSouth(), east: b.getEast(), west: b.getWest(),
+          };
+          callbacksRef.current.onViewportChange?.(viewport, m.getZoom());
+          store.onViewportChange(viewport, m.getZoom());
+        }, 300);
+      };
 
-  useEffect(() => {
-    if (loadState !== 'loading-map' || !googleNs || !containerRef.current) return;
-    if (mapRef.current) return;
+      // The bundled style is usable before any tile arrives, so a slow or
+      // unreachable tile server never blocks markers, routes or SOS.
+      m.once('style.load', () => {
+        if (cancelled) return;
+        setMapInstance(m);
+        setContextValue({ map: m, gl });
+        setLoadState('ready');
+        store.setIsMapLoading(false);
+        callbacksRef.current.onMapReady?.(m);
+        reportViewport();
+      });
+      m.on('moveend', reportViewport);
 
-    console.log('[MapCanvas] Creating map instance...');
-
-    const map = new googleNs.maps.Map(containerRef.current, {
-      center:     initialCenter ?? PUNE_CENTER,
-      zoom:       initialZoom   ?? DEFAULT_ZOOM,
-      styles:     DARK_MAP_STYLE,
-      minZoom:    11,
-      maxZoom:    19,
-      restriction: {
-        latLngBounds:  PUNE_BOUNDS,
-        strictBounds:  false,
-      },
-      disableDefaultUI:  true,
-      clickableIcons:    false,
-      gestureHandling:   'greedy',
-      mapTypeId:         'roadmap',
-      backgroundColor:   '#0E1117',
-    });
-
-    mapRef.current = map;
-    setMapInstance(map);
-    setContextValue({ map, google: googleNs });
-
-    // First idle — map is fully rendered
-    googleNs.maps.event.addListenerOnce(map, 'idle', () => {
-      console.log('[MapCanvas] ✅ Map is ready');
-      setLoadState('ready');
-      setIsMapLoading(false);
-      onMapReady?.(map);
-    });
-
-    // Subsequent idles — viewport changed
-    idleListenerRef.current = googleNs.maps.event.addListener(map, 'idle', () => {
-      if (viewportTimerRef.current) clearTimeout(viewportTimerRef.current);
-
-      viewportTimerRef.current = setTimeout(() => {
-        const bounds = map.getBounds();
-        const zoom   = map.getZoom() ?? DEFAULT_ZOOM;
-        if (!bounds) return;
-
-        const ne = bounds.getNorthEast();
-        const sw = bounds.getSouthWest();
-
-        const viewport: ViewportBounds = {
-          north: ne.lat(),
-          south: sw.lat(),
-          east:  ne.lng(),
-          west:  sw.lng(),
-        };
-
-        onViewportChange?.(viewport, zoom);
-        storeViewportChange(viewport, zoom);
-      }, 300);
-    });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadState, googleNs]);
-
-  // ── Cleanup ───────────────────────────────────────────────────────────────
-
-  useEffect(() => {
-    return () => {
-      if (viewportTimerRef.current) clearTimeout(viewportTimerRef.current);
-      if (idleListenerRef.current && googleNs) {
-        googleNs.maps.event.removeListener(idleListenerRef.current);
-      }
+      // MapLibre does not retry the tile index by itself.
+      let basemapReady = false;
+      m.on('sourcedata', (e) => {
+        if (e.sourceId === BASEMAP_SOURCE && e.sourceDataType === 'metadata') basemapReady = true;
+      });
+      m.on('error', (e) => {
+        console.warn('[MapCanvas]', e.error?.message ?? e);
+        if (basemapReady) return;
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => {
+          m.getSource<VectorTileSource>(BASEMAP_SOURCE)?.setUrl(BASEMAP_URL);
+        }, BASEMAP_RETRY_MS);
+      });
     };
-  }, [googleNs]);
+
+    start().catch((err: unknown) => {
+      if (cancelled) return;
+      console.error('[MapCanvas] Failed to load:', err);
+      setErrorMsg(describeLoadError(err));
+      setLoadState('error');
+    });
+
+    return () => {
+      cancelled = true;
+      clearTimeout(viewportTimer);
+      clearTimeout(retryTimer);
+      setMapInstance(null);
+      setContextValue(null);
+      mapRef.current = null;
+      map?.remove();
+    };
+  // initialCenter / initialZoom only matter when the map is created.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [attempt]);
 
   // ── Controls ──────────────────────────────────────────────────────────────
 
-  const handleZoomIn = useCallback(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    map.setZoom((map.getZoom() ?? DEFAULT_ZOOM) + 1);
-  }, []);
-
-  const handleZoomOut = useCallback(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    map.setZoom((map.getZoom() ?? DEFAULT_ZOOM) - 1);
-  }, []);
+  const handleRetry   = useCallback(() => setAttempt((n) => n + 1), []);
+  const handleZoomIn  = useCallback(() => { mapRef.current?.zoomIn(); }, []);
+  const handleZoomOut = useCallback(() => { mapRef.current?.zoomOut(); }, []);
 
   const handleCenterOnUser = useCallback(() => {
     if (!navigator.geolocation || !mapRef.current) return;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        mapRef.current?.panTo({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        mapRef.current?.setZoom(16);
+        mapRef.current?.easeTo({
+          center: [pos.coords.longitude, pos.coords.latitude],
+          zoom:   DETAIL_ZOOM,
+        });
       },
       () => {},
       { enableHighAccuracy: true, timeout: 8000 },
@@ -428,13 +366,13 @@ export default function MapCanvas({
       className={`relative w-full overflow-hidden bg-[#0E1117] ${className}`}
       style={{ minHeight: '100%' }}
     >
-      {/* Google Maps container */}
+      {/* Map container. isolate: marker z-indexes must not rise above the page UI. */}
       <div
         ref={containerRef}
-        className={`absolute inset-0 transition-opacity duration-500 ${
+        className={`isolate transition-opacity duration-500 ${
           loadState === 'ready' ? 'opacity-100' : 'opacity-0'
         }`}
-        style={{ width: '100%', height: '100%' }}
+        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
         aria-label="SafePune safety map"
         role="application"
       />
@@ -452,7 +390,7 @@ export default function MapCanvas({
 
       {/* Error state */}
       {loadState === 'error' && (
-        <MapError message={errorMsg} onRetry={initApi} />
+        <MapError message={errorMsg} onRetry={handleRetry} />
       )}
 
       {/* Overlay children */}
@@ -469,13 +407,16 @@ export default function MapCanvas({
         />
       )}
 
-      {/* Attribution */}
+      {/* Attribution (required by OpenStreetMap / OpenFreeMap) */}
       {loadState === 'ready' && (
-        <div className="absolute bottom-1 left-1/2 -translate-x-1/2 pointer-events-none">
-          <p className="text-[10px] text-gray-700 font-mono">
-            © SafePune · Map data © Google
-          </p>
-        </div>
+        <p className="absolute left-1 z-[1] rounded bg-[#0E1117]/70 px-1.5 text-[10px] text-gray-400"
+          style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 72px)' }}>
+          <a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a>
+          {' © '}
+          <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a>
+          {' · Data © '}
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>
+        </p>
       )}
     </div>
   );

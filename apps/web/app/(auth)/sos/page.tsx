@@ -64,8 +64,15 @@ import React, {
 import { useRouter } from 'next/navigation';
 
 import { useMapContext } from '@/components/map/MapCanvas';
+import {
+  addIconMarker,
+  addLineOverlay,
+  svgUrl,
+  type IconMarker,
+  type LineOverlay,
+} from '@/components/map/map-overlays';
 import { useContacts } from '@/hooks/useContacts';
-import { useMapStore }   from '@/stores/map-store';
+import { DETAIL_ZOOM, useMapStore } from '@/stores/map-store';
 
 import {
   useSosStore,
@@ -117,68 +124,55 @@ function formatDuration(seconds: number | null): string {
 // Draws the location trail on the persistent MapCanvas.
 // ─────────────────────────────────────────────────────────────────────────────
 
+const TRAIL_HEAD_URL = svgUrl(`
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="10" fill="${RED}20" stroke="${RED}" stroke-width="2"/>
+  <circle cx="12" cy="12" r="5" fill="${RED}"/>
+</svg>`);
+
 function TrailPolyline() {
-  const { map, google } = useMapContext();
-  const trail           = useSosTrail();
-  const lastPos         = useSosLastPosition();
-  const polylineRef     = useRef<google.maps.Polyline | null>(null);
-  const markerRef       = useRef<google.maps.Marker | null>(null);
+  const { map, gl } = useMapContext();
+  const trail       = useSosTrail();
+  const lastPos     = useSosLastPosition();
+  const lineRef     = useRef<LineOverlay | null>(null);
+  const markerRef   = useRef<IconMarker | null>(null);
 
-  // Build or update polyline
   useEffect(() => {
-    const path = trail.map((p) => ({ lat: p.lat, lng: p.lng }));
+    const source  = 'sos-trail';
+    const overlay = addLineOverlay(map, source, [], [{
+      id: 'sos-trail', type: 'line', source,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint:  { 'line-color': RED, 'line-width': 3, 'line-opacity': 0.85 },
+    }]);
+    lineRef.current = overlay;
+    return () => {
+      overlay.remove();
+      lineRef.current = null;
+      markerRef.current?.remove();
+      markerRef.current = null;
+    };
+  }, [map]);
 
-    if (!polylineRef.current) {
-      polylineRef.current = new google.maps.Polyline({
-        path,
-        strokeColor:   RED,
-        strokeWeight:  3,
-        strokeOpacity: 0.85,
-        geodesic:      true,
-        map,
-      });
-    } else {
-      polylineRef.current.setPath(path);
-    }
-  }, [trail, map, google]);
+  useEffect(() => {
+    lineRef.current?.setLines([{ path: trail.map((p) => ({ lat: p.lat, lng: p.lng })) }]);
+  }, [trail, map]);
 
   // Head marker (current position)
   useEffect(() => {
     if (!lastPos) return;
+    const position = { lat: lastPos.lat, lng: lastPos.lng };
 
-    const svg = `
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
-  <circle cx="12" cy="12" r="10" fill="${RED}20" stroke="${RED}" stroke-width="2"/>
-  <circle cx="12" cy="12" r="5" fill="${RED}"/>
-</svg>`.trim();
-
-    const icon = {
-      url:        `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
-      size:       new google.maps.Size(24, 24),
-      scaledSize: new google.maps.Size(24, 24),
-      anchor:     new google.maps.Point(12, 12),
-    };
-
-    if (!markerRef.current) {
-      markerRef.current = new google.maps.Marker({
-        position: { lat: lastPos.lat, lng: lastPos.lng },
-        map, icon, zIndex: 50, optimized: true,
-        title: 'Current location',
-      });
+    if (markerRef.current) {
+      markerRef.current.setPosition(position);
     } else {
-      markerRef.current.setPosition({ lat: lastPos.lat, lng: lastPos.lng });
+      markerRef.current = addIconMarker(gl, map, {
+        position, url: TRAIL_HEAD_URL, width: 24, height: 24, title: 'Current location', zIndex: 50,
+      });
     }
 
     // Pan map to keep the user centred
-    map.panTo({ lat: lastPos.lat, lng: lastPos.lng });
-  }, [lastPos, map, google]);
-
-  useEffect(() => {
-    return () => {
-      polylineRef.current?.setMap(null);
-      markerRef.current?.setMap(null);
-    };
-  }, []);
+    map.panTo(position);
+  }, [lastPos, map, gl]);
 
   return null;
 }
@@ -824,7 +818,7 @@ export default function SosPage() {
   // ── Pan to user on mount if position is available ─────────────────────────
   useEffect(() => {
     if (lastPos) {
-      panTo({ lat: lastPos.lat, lng: lastPos.lng }, 16);
+      panTo({ lat: lastPos.lat, lng: lastPos.lng }, DETAIL_ZOOM);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

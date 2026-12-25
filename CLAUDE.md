@@ -18,13 +18,14 @@ Monorepo: npm workspaces + turbo. `apps/api` (Express + TypeScript, PostgreSQL/P
 - `apps/web/public/sw.js` registers in production only (dev actively unregisters it). It caches only `/offline` and static assets (`/_next/static`, icons, manifest) in a versioned cache: bump `CACHE_VERSION` when changing it. Never cache `/api`, RSC/`_next/data` responses or page HTML; failed navigations get `/offline`.
 - Icons in `public/icons`, `apple-touch-icon.png` and `favicon.ico` are generated from `public/logo.svg` with a one-off sharp script run via npx. Don't add sharp as a dependency. `manifest.json` must list only files that exist.
 
-## Google Maps
-- Exactly one script loader: the one in `apps/web/components/map/MapCanvas.tsx`. Don't add another loader, `<Script>` tag or loader library.
-- Don't use `loading=async` in the script URL.
-- `apps/web/app/(auth)/layout.tsx` renders page children INSIDE `<MapCanvas>` so `useMapContext()` works in pages. Keep it that way.
-- `google.maps.visualization.HeatmapLayer` was removed by Google in May 2026. Never use it.
-- The script loads `libraries=geometry` only. The Google Places client code is removed: place search and reverse geocoding are server-side, `GET /api/v1/maps/search` and `/maps/reverse` (seeded locations + OpenStreetMap Photon, falling back to Nominatim; no Google key). Don't add `google.maps.places` or `google.maps.Geocoder` back.
-- The legacy Directions and Places APIs can't be enabled on new Google Cloud projects, and billing is off on ours. For routes use the Routes API, called server-side from `apps/api`.
+## Map (MapLibre GL JS)
+- The map is MapLibre GL JS 5 over OpenFreeMap vector tiles (OpenStreetMap data): no key, no billing. `apps/web/components/map/MapCanvas.tsx` is the only place that loads `maplibre-gl` and creates a map. The Google Maps JavaScript API is gone; don't add it back.
+- The style is bundled in `apps/web/lib/map-style.ts`, so the map opens (and markers, routes and SOS work) even when the tile server is down. Keep the visible OpenFreeMap / OpenMapTiles / OpenStreetMap credit in `MapCanvas`: the licences require it.
+- `apps/web/app/(auth)/layout.tsx` renders page children INSIDE `<MapCanvas>` so `useMapContext()` (`{ map, gl }`) works in pages. Keep it that way.
+- Draw through `components/map/map-overlays.ts` (`addIconMarker`, `addLineOverlay`): it stops marker taps from also tapping the map, and survives the map being destroyed first.
+- Zoom levels are MapLibre's: one lower than Google's for the same scale. To pan and zoom together use one `easeTo`; `setZoom` right after `panTo` cancels the pan.
+- A popup's `close` event also fires on `remove()`: unhook it first (see `EmergencyPin.tsx`).
+- Place search and reverse geocoding are server-side: `GET /api/v1/maps/search` and `/maps/reverse` (seeded locations + OpenStreetMap Photon, falling back to Nominatim). Routes are also server-side (Valhalla; the optional `google` provider needs billing).
 
 ## API (`apps/api`)
 - Response envelope: success → `{ success: true, data }`; error → `{ success: false, error: { code, message } }`.

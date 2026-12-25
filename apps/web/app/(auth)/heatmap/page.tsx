@@ -2,15 +2,11 @@
  * SafePune — Crime heatmap
  * FILE: apps/web/app/(auth)/heatmap/page.tsx
  *
- * google.maps.visualization.HeatmapLayer was removed by Google (May 2026),
- * so this page draws its own heat layer:
+ * This page draws its own heat layer:
  *
- *   - A transparent <canvas> in the map's overlay pane, owned by a
- *     google.maps.OverlayView subclass. The class is defined inside an
- *     effect, after the Maps API has loaded (it extends a runtime global).
- *   - The canvas covers exactly the map viewport at HALF resolution and is
- *     scaled up with CSS. Redrawn via requestAnimationFrame on
- *     bounds_changed / zoom_changed / draw().
+ *   - A transparent <canvas> over the map's GL canvas, covering exactly the
+ *     viewport at HALF resolution and scaled up with CSS. Redrawn inside the
+ *     map's own 'move' event, so it stays glued to the map while panning.
  *   - Each point stamps a soft radial blob (~1.3 km radius, converted to
  *     pixels for the current zoom and latitude) with alpha ∝ weight /
  *     max_weight. Alpha accumulates; the accumulated alpha is then coloured
@@ -24,6 +20,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+
+import type { Map as MapLibreMap } from 'maplibre-gl';
 
 import { useOptionalMapContext } from '@/components/map/MapCanvas';
 import {
@@ -74,160 +72,110 @@ const ALPHA_RANGE     = 0.11;    // added for the heaviest point
 const TRANSPARENT_BELOW = 10;    // accumulated alpha (0–255) below this → invisible
 const MAX_OPACITY     = 215;     // cap so the map stays readable under the hottest spots
 
-/** Metres per CSS pixel in Web Mercator at a latitude and zoom. */
+/** Metres per CSS pixel in Web Mercator at a latitude and MapLibre zoom (512 px tiles). */
 function metresPerPixel(lat: number, zoom: number): number {
-  return (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
+  return (78271.51696 * Math.cos((lat * Math.PI) / 180)) / 2 ** zoom;
 }
 
-/** Interface of the overlay instance (the class itself only exists at runtime). */
 interface HeatLayer {
-  setMap(map: google.maps.Map | null): void;
   setData(points: HeatmapPoint[], maxWeight: number): void;
+  remove(): void;
 }
 
-/**
- * Define and instantiate the overlay. Must run after the Maps API is loaded:
- * `google.maps.OverlayView` does not exist at module evaluation time.
- */
-function createHeatLayer(g: typeof google, map: google.maps.Map): HeatLayer {
+function createHeatLayer(map: MapLibreMap): HeatLayer {
   const palette = buildPalette();
+  let points: HeatmapPoint[] = [];
+  let maxWeight = 1;
+  let stamp: HTMLCanvasElement | null = null;
+  let stampRadius = -1;
 
-  class HeatOverlay extends g.maps.OverlayView implements HeatLayer {
-    private canvas: HTMLCanvasElement | null = null;
-    private points: HeatmapPoint[] = [];
-    private maxWeight = 1;
-    private frame: number | null = null;
-    private listeners: google.maps.MapsEventListener[] = [];
-    private stamp: HTMLCanvasElement | null = null;
-    private stampRadius = -1;
+  const canvas = document.createElement('canvas');
+  canvas.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;';
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.dataset.layer = 'heat';
+  map.getCanvasContainer().appendChild(canvas);
 
-    setData(points: HeatmapPoint[], maxWeight: number): void {
-      this.points = points;
-      this.maxWeight = maxWeight > 0 ? maxWeight : 1;
-      this.schedule();
-    }
-
-    override onAdd(): void {
-      const canvas = document.createElement('canvas');
-      canvas.style.position = 'absolute';
-      canvas.style.pointerEvents = 'none';
-      canvas.setAttribute('aria-hidden', 'true');
-      this.canvas = canvas;
-      this.getPanes()?.overlayLayer.appendChild(canvas);
-
-      const m = this.getMap() as google.maps.Map;
-      this.listeners = [
-        m.addListener('bounds_changed', () => this.schedule()),
-        m.addListener('zoom_changed',   () => this.schedule()),
-      ];
-    }
-
-    override draw(): void {
-      this.schedule();
-    }
-
-    override onRemove(): void {
-      this.listeners.forEach((l) => l.remove());
-      this.listeners = [];
-      if (this.frame !== null) cancelAnimationFrame(this.frame);
-      this.frame = null;
-      this.canvas?.remove();
-      this.canvas = null;
-    }
-
-    private schedule(): void {
-      if (this.frame !== null) return;
-      this.frame = requestAnimationFrame(() => {
-        this.frame = null;
-        this.render();
-      });
-    }
-
-    /** Pre-rendered blob: radial gradient, alpha 1 at the centre → 0 at r. */
-    private getStamp(r: number): HTMLCanvasElement {
-      if (this.stamp && this.stampRadius === r) return this.stamp;
-      const s = document.createElement('canvas');
-      s.width = s.height = r * 2;
-      const ctx = s.getContext('2d') as CanvasRenderingContext2D;
-      const grad = ctx.createRadialGradient(r, r, 0, r, r, r);
-      grad.addColorStop(0,   'rgba(0,0,0,1)');
-      grad.addColorStop(0.4, 'rgba(0,0,0,0.6)');
-      grad.addColorStop(1,   'rgba(0,0,0,0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, r * 2, r * 2);
-      this.stamp = s;
-      this.stampRadius = r;
-      return s;
-    }
-
-    private render(): void {
-      const canvas = this.canvas;
-      const proj   = this.getProjection();
-      const m      = this.getMap() as google.maps.Map | null;
-      const centre = m?.getCenter();
-      if (!canvas || !proj || !m || !centre) return;
-
-      // Cover exactly the viewport, positioned in overlay-pane (div) pixels.
-      const div = m.getDiv();
-      const w = div.clientWidth;
-      const h = div.clientHeight;
-      const c = proj.fromLatLngToDivPixel(centre);
-      if (!c || w === 0 || h === 0) return;
-      const left = c.x - w / 2;
-      const top  = c.y - h / 2;
-
-      const cw = Math.max(1, Math.round(w * RESOLUTION));
-      const ch = Math.max(1, Math.round(h * RESOLUTION));
-      if (canvas.width !== cw || canvas.height !== ch) {
-        canvas.width = cw;
-        canvas.height = ch;
-      }
-      canvas.style.left   = `${left}px`;
-      canvas.style.top    = `${top}px`;
-      canvas.style.width  = `${w}px`;
-      canvas.style.height = `${h}px`;
-
-      const ctx = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
-      ctx.clearRect(0, 0, cw, ch);
-      if (this.points.length === 0) return;
-
-      const zoom = m.getZoom() ?? 13;
-      const r = Math.round(Math.min(MAX_RADIUS_PX, Math.max(MIN_RADIUS_PX,
-        (BLOB_RADIUS_M / metresPerPixel(centre.lat(), zoom)) * RESOLUTION)));
-      const stamp = this.getStamp(r);
-
-      // 1. Accumulate density as alpha.
-      for (const p of this.points) {
-        const px = proj.fromLatLngToDivPixel(new g.maps.LatLng(p.lat, p.lng));
-        if (!px) continue;
-        const x = (px.x - left) * RESOLUTION;
-        const y = (px.y - top)  * RESOLUTION;
-        if (x < -r || y < -r || x > cw + r || y > ch + r) continue;
-        ctx.globalAlpha = ALPHA_MIN + ALPHA_RANGE * Math.min(1, p.weight / this.maxWeight);
-        ctx.drawImage(stamp, x - r, y - r);
-      }
-      ctx.globalAlpha = 1;
-
-      // 2. Colour accumulated alpha through the palette.
-      const img = ctx.getImageData(0, 0, cw, ch);
-      const d = img.data;
-      for (let i = 0; i < d.length; i += 4) {
-        const a = d[i + 3];
-        if (a < TRANSPARENT_BELOW) { d[i + 3] = 0; continue; }
-        const o = a * 4;
-        d[i]     = palette[o];
-        d[i + 1] = palette[o + 1];
-        d[i + 2] = palette[o + 2];
-        // Fade in from the threshold so low density blends into the map.
-        d[i + 3] = Math.min(MAX_OPACITY, (a - TRANSPARENT_BELOW) * 1.6 + 40);
-      }
-      ctx.putImageData(img, 0, 0);
-    }
+  /** Pre-rendered blob: radial gradient, alpha 1 at the centre → 0 at r. */
+  function getStamp(r: number): HTMLCanvasElement {
+    if (stamp && stampRadius === r) return stamp;
+    const s = document.createElement('canvas');
+    s.width = s.height = r * 2;
+    const ctx = s.getContext('2d') as CanvasRenderingContext2D;
+    const grad = ctx.createRadialGradient(r, r, 0, r, r, r);
+    grad.addColorStop(0,   'rgba(0,0,0,1)');
+    grad.addColorStop(0.4, 'rgba(0,0,0,0.6)');
+    grad.addColorStop(1,   'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, r * 2, r * 2);
+    stamp = s;
+    stampRadius = r;
+    return s;
   }
 
-  const overlay = new HeatOverlay();
-  overlay.setMap(map);
-  return overlay;
+  function render(): void {
+    const w = map.getContainer().clientWidth;
+    const h = map.getContainer().clientHeight;
+    if (w === 0 || h === 0) return;
+
+    const cw = Math.max(1, Math.round(w * RESOLUTION));
+    const ch = Math.max(1, Math.round(h * RESOLUTION));
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+      canvas.style.width  = `${w}px`;
+      canvas.style.height = `${h}px`;
+    }
+
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, cw, ch);
+    if (points.length === 0) return;
+
+    const r = Math.round(Math.min(MAX_RADIUS_PX, Math.max(MIN_RADIUS_PX,
+      (BLOB_RADIUS_M / metresPerPixel(map.getCenter().lat, map.getZoom())) * RESOLUTION)));
+    const blob = getStamp(r);
+
+    // 1. Accumulate density as alpha.
+    for (const p of points) {
+      const px = map.project([p.lng, p.lat]);
+      const x = px.x * RESOLUTION;
+      const y = px.y * RESOLUTION;
+      if (x < -r || y < -r || x > cw + r || y > ch + r) continue;
+      ctx.globalAlpha = ALPHA_MIN + ALPHA_RANGE * Math.min(1, p.weight / maxWeight);
+      ctx.drawImage(blob, x - r, y - r);
+    }
+    ctx.globalAlpha = 1;
+
+    // 2. Colour accumulated alpha through the palette.
+    const img = ctx.getImageData(0, 0, cw, ch);
+    const d = img.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const a = d[i + 3];
+      if (a < TRANSPARENT_BELOW) { d[i + 3] = 0; continue; }
+      const o = a * 4;
+      d[i]     = palette[o];
+      d[i + 1] = palette[o + 1];
+      d[i + 2] = palette[o + 2];
+      // Fade in from the threshold so low density blends into the map.
+      d[i + 3] = Math.min(MAX_OPACITY, (a - TRANSPARENT_BELOW) * 1.6 + 40);
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  map.on('move', render);
+  map.on('resize', render);
+
+  return {
+    setData(next, max) {
+      points = next;
+      maxWeight = max > 0 ? max : 1;
+      render();
+    },
+    remove() {
+      map.off('move', render);
+      map.off('resize', render);
+      canvas.remove();
+    },
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -258,10 +206,10 @@ export default function HeatmapPage() {
   // Create the overlay once the map is ready; remove it on unmount.
   useEffect(() => {
     if (!mapCtx) return;
-    const layer = createHeatLayer(mapCtx.google, mapCtx.map);
+    const layer = createHeatLayer(mapCtx.map);
     layerRef.current = layer;
     return () => {
-      layer.setMap(null);
+      layer.remove();
       layerRef.current = null;
     };
   }, [mapCtx]);

@@ -340,9 +340,6 @@ declare namespace NodeJS {
     /** SafePune Express API base URL, e.g. http://localhost:4000/api */
     readonly NEXT_PUBLIC_API_URL:           string;
 
-    /** Google Maps JavaScript API key (browser-safe, domain-restricted) */
-    readonly NEXT_PUBLIC_GOOGLE_MAPS_KEY:   string;
-
     /** Google OAuth client ID for Identity Services SDK */
     readonly NEXT_PUBLIC_GOOGLE_CLIENT_ID:  string;
 
@@ -381,18 +378,11 @@ declare namespace NodeJS {
 declare global {
   interface Window {
     /**
-     * Google Maps JavaScript API namespace.
-     * Present after the Maps JS API script has finished loading.
-     * Use `typeof google !== 'undefined'` as a runtime guard before access.
-     */
-    google: typeof google;
-
-    /**
      * Google Identity Services (GIS) namespace.
      * Present after the https://accounts.google.com/gsi/client script loads.
      * Used by the Google Sign-In button in app/login/page.tsx.
      */
-    google: typeof google & {
+    google?: {
       accounts?: {
         id?: {
           initialize:         (config: GoogleIdentityConfig) => void;

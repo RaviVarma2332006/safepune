@@ -20,9 +20,11 @@ import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from 'rea
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
+import type { MapLayerMouseEvent } from 'maplibre-gl';
 
 import LocationAutocomplete, { type ResolvedPlace } from '@/components/forms/LocationAutocomplete';
 import { useMapContext, useOptionalMapContext } from '@/components/map/MapCanvas';
+import { addIconMarker, addLineOverlay, svgUrl, type LineSpec } from '@/components/map/map-overlays';
 import { useHideMapControls } from '@/hooks/useHideMapControls';
 import { generateCorrelationId, getApiErrorMessage } from '@/lib/api-client';
 import { ROUTE_MODES, getRouteModes, getRouteQueueStatus, isRouteMode, suggestRoutes } from '@/lib/routes-api';
@@ -106,17 +108,12 @@ function classifyError(error: unknown): { kind: ErrorKind; title: string; messag
 // SECTION 2 — MAP OVERLAY (polylines + markers on the shared MapCanvas)
 // ─────────────────────────────────────────────────────────────────────────────
 
-function pinIcon(google: typeof window.google, fill: string, letter: string): google.maps.Icon {
-  const svg = `
+function pinUrl(fill: string, letter: string): string {
+  return svgUrl(`
 <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
   <circle cx="14" cy="14" r="12" fill="${fill}" stroke="#0E1117" stroke-width="3"/>
   <text x="14" y="18.5" text-anchor="middle" font-family="Arial" font-size="12" font-weight="700" fill="#fff">${letter}</text>
-</svg>`.trim();
-  return {
-    url:        `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
-    scaledSize: new google.maps.Size(28, 28),
-    anchor:     new google.maps.Point(14, 14),
-  };
+</svg>`);
 }
 
 interface Pad { top: number; bottom: number; left: number; right: number }
@@ -130,81 +127,96 @@ interface RouteOverlayProps {
 }
 
 function RouteOverlay({ data, selectedIdx, onSelect, getPadding }: RouteOverlayProps) {
-  const { map, google } = useMapContext();
+  const { map, gl } = useMapContext();
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const paddingRef = useRef(getPadding);
   paddingRef.current = getPadding;
 
   useEffect(() => {
-    const overlays: Array<google.maps.Polyline | google.maps.Marker> = [];
-    const listeners: google.maps.MapsEventListener[] = [];
     let fitTimer: number | undefined;
     const toLatLng = (p: [number, number]) => ({ lat: p[0], lng: p[1] });
+    const lines: LineSpec[] = [];
 
-    // Unselected routes first, muted, clickable.
+    // Unselected routes: muted, clickable.
     data.routes.forEach((r, i) => {
-      if (i === selectedIdx) return;
-      const line = new google.maps.Polyline({
-        path: r.polyline.map(toLatLng),
-        strokeColor: MUTED_ROUTE, strokeOpacity: 0.6, strokeWeight: 5, zIndex: 1, map,
-      });
-      listeners.push(line.addListener('click', () => onSelectRef.current(i)));
-      overlays.push(line);
+      if (i !== selectedIdx) lines.push({ path: r.polyline.map(toLatLng), props: { kind: 'muted', idx: i } });
     });
 
     // Selected route: dark casing, then one segment per score sample.
     const sel = data.routes[selectedIdx];
     if (sel) {
       const path = sel.polyline.map(toLatLng);
-      overlays.push(new google.maps.Polyline({
-        path, strokeColor: '#0E1117', strokeOpacity: 0.9, strokeWeight: 10, zIndex: 2, map,
-      }));
+      lines.push({ path, props: { kind: 'casing' } });
       const samples = sel.samples;
       samples.forEach((s, k) => {
         const from = k === 0 ? 0 : s.polylineIndex;
         const to   = k + 1 < samples.length ? samples[k + 1].polylineIndex : path.length - 1;
-        if (to <= from) return;
-        overlays.push(new google.maps.Polyline({
-          path: path.slice(from, to + 1),
-          strokeColor: s.color, strokeOpacity: 1, strokeWeight: 6, zIndex: 3, map,
-        }));
+        if (to > from) lines.push({ path: path.slice(from, to + 1), props: { kind: 'segment', color: s.color } });
       });
-      if (samples.length === 0) {
-        overlays.push(new google.maps.Polyline({ path, strokeColor: sel.color, strokeWeight: 6, zIndex: 3, map }));
-      }
+      if (samples.length === 0) lines.push({ path, props: { kind: 'segment', color: sel.color } });
 
       // Fit after the page's panels have settled (the form collapses in the same commit),
       // and keep the padding within the map so the route always fits.
-      const bounds = new google.maps.LatLngBounds();
+      const bounds = new gl.LngLatBounds();
       path.forEach((p) => bounds.extend(p));
       fitTimer = window.setTimeout(() => {
-        const div = map.getDiv();
         const pad = paddingRef.current();
-        const room = div.clientHeight - 160;
+        const room = map.getContainer().clientHeight - 160;
         const used = pad.top + pad.bottom;
         const k = used > room && used > 0 ? Math.max(room, 0) / used : 1;
-        map.fitBounds(bounds, { ...pad, top: Math.round(pad.top * k), bottom: Math.round(pad.bottom * k) });
+        map.fitBounds(bounds, {
+          padding: { ...pad, top: Math.round(pad.top * k), bottom: Math.round(pad.bottom * k) },
+          maxZoom: 17,
+        });
       }, 60);
     }
 
-    overlays.push(
-      new google.maps.Marker({
-        position: { lat: data.origin.lat, lng: data.origin.lng },
-        icon: pinIcon(google, '#1D9E75', 'A'), title: `From: ${data.origin.name}`, zIndex: 10, map,
+    const source = 'routes';
+    const round  = { 'line-cap': 'round', 'line-join': 'round' } as const;
+    const overlay = addLineOverlay(map, source, lines, [
+      { id: 'routes-muted', type: 'line', source, layout: round, filter: ['==', ['get', 'kind'], 'muted'],
+        paint: { 'line-color': MUTED_ROUTE, 'line-opacity': 0.6, 'line-width': 5 } },
+      // Nearly invisible, wide: a finger-sized tap target for the muted routes.
+      { id: 'routes-hit', type: 'line', source, layout: round, filter: ['==', ['get', 'kind'], 'muted'],
+        paint: { 'line-color': MUTED_ROUTE, 'line-opacity': 0.01, 'line-width': 20 } },
+      { id: 'routes-casing', type: 'line', source, layout: round, filter: ['==', ['get', 'kind'], 'casing'],
+        paint: { 'line-color': '#0E1117', 'line-opacity': 0.9, 'line-width': 10 } },
+      { id: 'routes-segment', type: 'line', source, layout: round, filter: ['==', ['get', 'kind'], 'segment'],
+        paint: { 'line-color': ['get', 'color'], 'line-width': 6 } },
+    ]);
+
+    const onRouteClick = (e: MapLayerMouseEvent) => {
+      const idx: unknown = e.features?.[0]?.properties.idx;
+      if (typeof idx === 'number') onSelectRef.current(idx);
+    };
+    const onEnter = () => { map.getCanvas().style.cursor = 'pointer'; };
+    const onLeave = () => { map.getCanvas().style.cursor = ''; };
+    map.on('click', 'routes-hit', onRouteClick);
+    map.on('mouseenter', 'routes-hit', onEnter);
+    map.on('mouseleave', 'routes-hit', onLeave);
+
+    const pins = [
+      addIconMarker(gl, map, {
+        position: data.origin, url: pinUrl('#1D9E75', 'A'), width: 28, height: 28,
+        title: `From: ${data.origin.name}`, zIndex: 10,
       }),
-      new google.maps.Marker({
-        position: { lat: data.destination.lat, lng: data.destination.lng },
-        icon: pinIcon(google, '#E24B4A', 'B'), title: `To: ${data.destination.name}`, zIndex: 10, map,
+      addIconMarker(gl, map, {
+        position: data.destination, url: pinUrl('#E24B4A', 'B'), width: 28, height: 28,
+        title: `To: ${data.destination.name}`, zIndex: 10,
       }),
-    );
+    ];
 
     return () => {
       window.clearTimeout(fitTimer);
-      listeners.forEach((l) => l.remove());
-      overlays.forEach((o) => o.setMap(null));
+      map.off('click', 'routes-hit', onRouteClick);
+      map.off('mouseenter', 'routes-hit', onEnter);
+      map.off('mouseleave', 'routes-hit', onLeave);
+      onLeave();
+      pins.forEach((p) => p.remove());
+      overlay.remove();
     };
-  }, [data, selectedIdx, map, google]);
+  }, [data, selectedIdx, map, gl]);
 
   return null;
 }

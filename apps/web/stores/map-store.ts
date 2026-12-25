@@ -3,7 +3,7 @@
  * ======================
  * LOCATION: apps/web/stores/map-store.ts
  *
- * Zustand store for the Google Maps dashboard. Owns all client-side map
+ * Zustand store for the map dashboard. Owns all client-side map
  * state — active overlay mode, selected location, layer visibility,
  * viewport bounds, and the safety score markers.
  *
@@ -26,8 +26,8 @@
  *   Viewport bounds and transient markers are NOT persisted — they are
  *   reset on every mount from the live map instance.
  *
- * THE GOOGLE MAPS INSTANCE:
- *   The live `google.maps.Map` object is stored in module-level state
+ * THE MAP INSTANCE:
+ *   The live MapLibre `Map` object is stored in module-level state
  *   (outside Zustand) because it is not serialisable. Components that need
  *   to call map methods (panTo, setZoom, fitBounds) import `getMapInstance()`
  *   and `setMapInstance()` from this file.
@@ -37,6 +37,7 @@
 
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
+import type { Map as MapLibreMap } from 'maplibre-gl';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 1 — CONSTANTS
@@ -47,8 +48,9 @@ export const PUNE_BOUNDS = {
   north: 18.63, south: 18.43,
   east:  73.99, west:  73.73,
 };
-export const DEFAULT_ZOOM = 13;
-export const DETAIL_ZOOM  = 16;
+// MapLibre zoom levels (one lower than Google's for the same scale).
+export const DEFAULT_ZOOM = 12;
+export const DETAIL_ZOOM  = 15;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 2 — TYPES
@@ -177,8 +179,8 @@ interface MapTransientState {
 
   /**
    * Map zoom level. Updated on every zoom change.
-   * Used to decide whether to render score text inside markers (zoom ≥ 14)
-   * or just coloured dots (zoom < 14).
+   * Used to decide whether to render score text inside markers (zoom ≥ 13)
+   * or just coloured dots (zoom < 13).
    */
   zoomLevel: number;
 
@@ -320,23 +322,23 @@ type MapStore = MapPersistedState & MapTransientState & MapActions;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 4 — MODULE-LEVEL MAP INSTANCE
-// The google.maps.Map object is not serialisable and must not enter Zustand.
+// The MapLibre Map object is not serialisable and must not enter Zustand.
 // ─────────────────────────────────────────────────────────────────────────────
 
-let _mapInstance: google.maps.Map | null = null;
+let _mapInstance: MapLibreMap | null = null;
 
 /**
- * Store the Google Maps instance. Called once by MapCanvas on map init.
+ * Store the map instance. Called by MapCanvas on map init, null on unmount.
  */
-export function setMapInstance(map: google.maps.Map): void {
+export function setMapInstance(map: MapLibreMap | null): void {
   _mapInstance = map;
 }
 
 /**
- * Retrieve the Google Maps instance. Returns null if the map hasn't
+ * Retrieve the map instance. Returns null if the map hasn't
  * mounted yet (e.g. during SSR or before the API has loaded).
  */
-export function getMapInstance(): google.maps.Map | null {
+export function getMapInstance(): MapLibreMap | null {
   return _mapInstance;
 }
 
@@ -524,12 +526,8 @@ export const useMapStore = create<MapStore>()(
         const map = _mapInstance;
         if (!map) return;
 
-        map.panTo(position);
-
-        if (zoom !== undefined) {
-          // Slight delay so panTo animation starts before zoom kicks in
-          setTimeout(() => map.setZoom(zoom), 150);
-        }
+        // One movement: a separate setZoom() would cancel the pan half-way.
+        map.easeTo({ center: position, ...(zoom !== undefined && { zoom }) });
       },
 
       // ── fitBounds ─────────────────────────────────────────────────────────
@@ -537,11 +535,12 @@ export const useMapStore = create<MapStore>()(
         const map = _mapInstance;
         if (!map || points.length === 0) return;
 
-        if (typeof google === 'undefined') return;
-
-        const bounds = new google.maps.LatLngBounds();
-        points.forEach((p) => bounds.extend(p));
-        map.fitBounds(bounds, padding);
+        const lats = points.map((p) => p.lat);
+        const lngs = points.map((p) => p.lng);
+        map.fitBounds(
+          [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+          { padding, maxZoom: 17 },
+        );
       },
 
       // ── resetTransientState ───────────────────────────────────────────────
@@ -609,7 +608,7 @@ export const useIsEmergencyLayerActive = () =>
  * inside markers (rather than just coloured dots).
  */
 export const useShowScoreText = () =>
-  useMapStore((s) => s.zoomLevel >= 14);
+  useMapStore((s) => s.zoomLevel >= 13);
 
 /**
  * Derived: whether the location detail bottom sheet should be open.

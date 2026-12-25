@@ -3,14 +3,14 @@
  * ========================
  * LOCATION: apps/web/components/map/EmergencyPin.tsx
  *
- * A Google Maps Marker component for emergency services — police stations
+ * A map marker component for emergency services — police stations
  * and hospitals. Must be rendered inside a <MapCanvas> tree.
  *
  * RENDERS:
  *   - A custom SVG marker icon per service type:
  *       police   → dark navy circle with shield icon + optional HELPDESK badge
  *       hospital → dark navy circle with red cross + optional EMERGENCY badge
- *   - A google.maps.InfoWindow that opens on click, containing:
+ *   - A popup that opens on click, containing:
  *       • Service name and type badge
  *       • Distance from the user's current position
  *       • Phone number with a tap-to-call button
@@ -20,8 +20,8 @@
  * PERFORMANCE:
  *   Marker creation is deferred until the component mounts. The SVG icon
  *   is a data-URI computed once per instance, not on every render.
- *   The InfoWindow is created lazily on first click.
- *   All google.maps objects are cleaned up on unmount.
+ *   The popup exists only while the pin is selected.
+ *   Marker and popup are cleaned up on unmount.
  *
  * USAGE:
  *   Inside a MapCanvas, typically rendered by the EmergencyLayer component
@@ -37,8 +37,10 @@
 
 'use client';
 
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef } from 'react';
+import type { Map as MapLibreMap, Popup } from 'maplibre-gl';
 import { useMapContext } from './MapCanvas';
+import { addIconMarker, type IconMarker } from './map-overlays';
 import type { EmergencyMarker } from '@/stores/map-store';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -50,11 +52,11 @@ interface EmergencyPinProps {
   service:       EmergencyMarker;
   /** User's current position — used to compute an accurate distance string. */
   userPosition?: { lat: number; lng: number } | null;
-  /** Whether this pin is currently selected (InfoWindow open). */
+  /** Whether this pin is currently selected (popup open). */
   isSelected?:   boolean;
   /** Called when the pin is clicked. Parent manages selection state. */
   onSelect?:     (id: string) => void;
-  /** Called when the InfoWindow is closed by the user. */
+  /** Called when the popup is closed by the user. */
   onDeselect?:   () => void;
 }
 
@@ -83,7 +85,7 @@ const MARKER_SIZE_SELECTED = 48;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 3 — SVG ICON GENERATORS
-// Returns a data-URI string for use as google.maps.Marker icon.url
+// Returns a data-URI string for the marker image
 // ─────────────────────────────────────────────────────────────────────────────
 
 function buildPoliceIcon(size: number, hasBadge: boolean, selected: boolean): string {
@@ -167,15 +169,13 @@ function buildHospitalIcon(size: number, hasBadge: boolean, selected: boolean): 
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SECTION 4 — INFO WINDOW HTML
-// Generates the HTML injected into the google.maps.InfoWindow.
-// All styles are inline because Google Maps strips <style> tags and
-// class names from InfoWindow content. Tailwind cannot be used here.
+// SECTION 4 — POPUP HTML
+// Inline styles; the popup frame itself is styled by .sp-popup in globals.css.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const IW_STYLES = {
-  container:   'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#161B25;border:1px solid #1F2937;border-radius:12px;padding:14px 16px;min-width:220px;max-width:280px;',
-  header:      'display:flex;align-items:center;gap:10px;margin-bottom:10px;',
+  container:   'font-family:-apple-system,BlinkMacSystemFont,Segoe UI,sans-serif;background:#161B25;border:1px solid #1F2937;border-radius:12px;padding:14px 16px;min-width:220px;max-width:280px;',
+  header:      'display:flex;align-items:center;gap:10px;margin-bottom:10px;padding-right:18px;',
   icon:        'flex-shrink:0;width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;',
   name:        'font-size:14px;font-weight:600;color:#F0F0F0;line-height:1.3;',
   badge:       'display:inline-block;font-size:10px;font-weight:500;padding:2px 6px;border-radius:8px;margin-right:4px;margin-bottom:4px;',
@@ -188,7 +188,7 @@ const IW_STYLES = {
   btnDir:      'flex:1;display:flex;align-items:center;justify-content:center;gap:5px;padding:8px;border-radius:8px;background:#4C3FA0;border:none;color:#fff;font-size:12px;font-weight:500;text-decoration:none;cursor:pointer;',
 } as const;
 
-function buildInfoWindowContent(service: EmergencyMarker, distanceStr: string): string {
+function buildPopupHtml(service: EmergencyMarker, distanceStr: string): string {
   const isPolice    = service.type === 'police';
   const accentColor = isPolice ? COLORS.police.stroke : COLORS.hospital.stroke;
   const bgAccent    = isPolice ? 'rgba(74,111,165,0.15)' : 'rgba(224,92,92,0.15)';
@@ -211,7 +211,7 @@ function buildInfoWindowContent(service: EmergencyMarker, distanceStr: string): 
     : `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="${accentColor}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 8v8M8 12h8"/></svg>`;
 
   const directionsHref = `https://www.google.com/maps/dir/?api=1&destination=${service.lat},${service.lng}`;
-  const callHref       = service.phone ? `tel:${service.phone}` : '#';
+  const callHref       = service.phone ? `tel:${escapeHtml(service.phone)}` : '#';
   const phoneLabel     = service.phone ?? 'No number listed';
 
   return `
@@ -257,7 +257,7 @@ function buildInfoWindowContent(service: EmergencyMarker, distanceStr: string): 
 </div>`.trim();
 }
 
-/** Prevent XSS in InfoWindow HTML — service names could come from the database. */
+/** Prevent XSS in popup HTML — service names could come from the database. */
 function escapeHtml(str: string): string {
   return str
     .replace(/&/g, '&amp;')
@@ -301,6 +301,20 @@ function haversineKm(
 // SECTION 6 — EMERGENCY PIN COMPONENT
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Space taken by the search bar + chips above, and the bottom nav below. */
+const POPUP_INSET = { top: 128, bottom: 76, side: 12 };
+
+/** Pan just enough to bring the whole popup clear of the page's panels. */
+function panPopupIntoView(map: MapLibreMap, popup: Popup): void {
+  const box  = popup.getElement().getBoundingClientRect();
+  const view = map.getContainer().getBoundingClientRect();
+  const over = (low: number, high: number, min: number, max: number) =>
+    low < min ? low - min : high > max ? high - max : 0;
+  const dx = over(box.left, box.right, view.left + POPUP_INSET.side, view.right - POPUP_INSET.side);
+  const dy = over(box.top, box.bottom, view.top + POPUP_INSET.top, view.bottom - POPUP_INSET.bottom);
+  if (dx !== 0 || dy !== 0) map.panBy([dx, dy]);
+}
+
 export default function EmergencyPin({
   service,
   userPosition,
@@ -308,129 +322,76 @@ export default function EmergencyPin({
   onSelect,
   onDeselect,
 }: EmergencyPinProps) {
-  const { map, google }         = useMapContext();
-  const markerRef               = useRef<google.maps.Marker | null>(null);
-  const infoWindowRef           = useRef<google.maps.InfoWindow | null>(null);
-  const clickListenerRef        = useRef<google.maps.MapsEventListener | null>(null);
-  const iwCloseListenerRef      = useRef<google.maps.MapsEventListener | null>(null);
+  const { map, gl } = useMapContext();
+  const markerRef   = useRef<IconMarker | null>(null);
+  const popupRef    = useRef<Popup | null>(null);
 
   const isPolice = service.type === 'police';
+  const hasBadge = isPolice ? !!service.womensHelpdesk : !!service.hasEmergencyWard;
 
-  // ── Derived distance string ──────────────────────────────────────────────
-  const distanceStr = userPosition
-    ? formatDistance(
-        haversineKm(
-          userPosition.lat, userPosition.lng,
-          service.lat, service.lng,
-        ),
-      )
-    : formatDistance(service.distanceKm);
-
-  // ── Build icon (memoised by selected state) ──────────────────────────────
-  const buildIcon = useCallback(
-    (selected: boolean): google.maps.Icon => {
-      const size = selected ? MARKER_SIZE_SELECTED : MARKER_SIZE_NORMAL;
-
-      const url = isPolice
-        ? buildPoliceIcon(size, !!service.womensHelpdesk, selected)
-        : buildHospitalIcon(size, !!service.hasEmergencyWard, selected);
-
-      return {
-        url,
-        size:       new google.maps.Size(size, size),
-        scaledSize: new google.maps.Size(size, size),
-        anchor:     new google.maps.Point(size / 2, size / 2),
-      };
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isPolice, service.womensHelpdesk, service.hasEmergencyWard],
+  const distanceStr = formatDistance(
+    userPosition
+      ? haversineKm(userPosition.lat, userPosition.lng, service.lat, service.lng)
+      : service.distanceKm,
   );
+  const html = buildPopupHtml(service, distanceStr);
 
-  // ── Open / close InfoWindow ──────────────────────────────────────────────
-  const openInfoWindow = useCallback(() => {
-    if (!markerRef.current) return;
+  // Parents pass new closures on every render: read the latest ones.
+  const latest = useRef({ onSelect, onDeselect, html });
+  latest.current = { onSelect, onDeselect, html };
 
-    if (!infoWindowRef.current) {
-      infoWindowRef.current = new google.maps.InfoWindow({
-        maxWidth:    300,
-        pixelOffset: new google.maps.Size(0, -8),
-      });
+  const size = isSelected ? MARKER_SIZE_SELECTED : MARKER_SIZE_NORMAL;
+  const url  = (isPolice ? buildPoliceIcon : buildHospitalIcon)(size, hasBadge, isSelected);
+  const zIndex = isSelected ? 20 : isPolice ? 10 : 9;
+  const icon = useRef({ url, size, zIndex });
+  icon.current = { url, size, zIndex };
 
-      iwCloseListenerRef.current = google.maps.event.addListener(
-        infoWindowRef.current,
-        'closeclick',
-        () => onDeselect?.(),
-      );
-    }
-
-    infoWindowRef.current.setContent(
-      buildInfoWindowContent(service, distanceStr),
-    );
-    infoWindowRef.current.open({ map, anchor: markerRef.current });
-  }, [google, map, service, distanceStr, onDeselect]);
-
-  const closeInfoWindow = useCallback(() => {
-    infoWindowRef.current?.close();
-  }, []);
-
-  // ── Create marker on mount ───────────────────────────────────────────────
+  // ── Marker ───────────────────────────────────────────────────────────────
   useEffect(() => {
-    const marker = new google.maps.Marker({
-      position:  { lat: service.lat, lng: service.lng },
-      map,
-      icon:      buildIcon(false),
-      title:     service.name,
-      zIndex:    isPolice ? 10 : 9,
-      optimized: true,
+    const marker = addIconMarker(gl, map, {
+      position: { lat: service.lat, lng: service.lng },
+      url:      icon.current.url,
+      width:    icon.current.size,
+      height:   icon.current.size,
+      title:    service.name,
+      zIndex:   icon.current.zIndex,
+      onClick:  () => latest.current.onSelect?.(service.id),
     });
-
     markerRef.current = marker;
+    return () => { marker.remove(); markerRef.current = null; };
+  }, [map, gl, service.id, service.lat, service.lng, service.name]);
 
-    clickListenerRef.current = google.maps.event.addListener(marker, 'click', () => {
-      onSelect?.(service.id);
-    });
+  useEffect(() => {
+    markerRef.current?.setIcon(url, size, size);
+    markerRef.current?.setZIndex(zIndex);
+  }, [url, size, zIndex]);
+
+  // ── Popup, open while selected ───────────────────────────────────────────
+  useEffect(() => {
+    if (!isSelected) return;
+    const popup = new gl.Popup({
+      anchor: 'bottom', offset: MARKER_SIZE_SELECTED / 2 + 4, maxWidth: '300px',
+      className: 'sp-popup', closeOnClick: false, focusAfterOpen: false,
+    })
+      .setLngLat([service.lng, service.lat])
+      .setHTML(latest.current.html)
+      .addTo(map);
+    popupRef.current = popup;
+
+    // 'close' also fires on remove(): only the user's own close deselects,
+    // otherwise switching to another pin would clear the new selection.
+    const onClose = () => latest.current.onDeselect?.();
+    popup.on('close', onClose);
+    panPopupIntoView(map, popup);
 
     return () => {
-      if (clickListenerRef.current) {
-        google.maps.event.removeListener(clickListenerRef.current);
-      }
-      if (iwCloseListenerRef.current) {
-        google.maps.event.removeListener(iwCloseListenerRef.current);
-      }
-      infoWindowRef.current?.close();
-      marker.setMap(null);
-
-      markerRef.current      = null;
-      infoWindowRef.current  = null;
+      popup.off('close', onClose);
+      popup.remove();
+      popupRef.current = null;
     };
-    // Run once on mount — service position should not change
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isSelected, map, gl, service.lat, service.lng]);
 
-  // ── Sync selected state → icon + InfoWindow ───────────────────────────────
-  useEffect(() => {
-    const marker = markerRef.current;
-    if (!marker) return;
+  useEffect(() => { popupRef.current?.setHTML(html); }, [html]);
 
-    marker.setIcon(buildIcon(isSelected));
-    marker.setZIndex(isSelected ? 20 : (isPolice ? 10 : 9));
-
-    if (isSelected) {
-      openInfoWindow();
-    } else {
-      closeInfoWindow();
-    }
-  }, [isSelected, buildIcon, isPolice, openInfoWindow, closeInfoWindow]);
-
-  // ── Update InfoWindow content when distance string changes ────────────────
-  useEffect(() => {
-    if (!isSelected || !infoWindowRef.current) return;
-    infoWindowRef.current.setContent(
-      buildInfoWindowContent(service, distanceStr),
-    );
-  }, [isSelected, service, distanceStr]);
-
-  // This component renders nothing into the React tree — all output is
-  // handled by the Google Maps Marker and InfoWindow imperatively.
-  return null;
+  return null;   // everything is drawn on the map
 }

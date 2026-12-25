@@ -23,11 +23,13 @@ import React, {
   type ReactNode,
   Suspense,
 } from 'react';
+import type { MapMouseEvent } from 'maplibre-gl';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { useMapContext, useOptionalMapContext } from '@/components/map/MapCanvas';
 import EmergencyPin from '@/components/map/EmergencyPin';
+import { addIconMarker, svgUrl, type IconMarker } from '@/components/map/map-overlays';
 import { useMapStore, type EmergencyMarker, type ViewportBounds } from '@/stores/map-store';
 import { useSosIsActive } from '@/stores/sos-store';
 import { useUser }        from '@/stores/auth-store';
@@ -118,48 +120,52 @@ function markerSvg(color: string, score: number, isArea: boolean): string {
 
 /** Forwards map taps to the page. */
 function MapClickHandler({ onPick }: { onPick: (lat: number, lng: number) => void }) {
-  const { map, google } = useMapContext();
+  const { map } = useMapContext();
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
 
   useEffect(() => {
-    const l = google.maps.event.addListener(map, 'click', (e: google.maps.MapMouseEvent) => {
-      if (e.latLng) onPickRef.current(e.latLng.lat(), e.latLng.lng());
-    });
-    return () => google.maps.event.removeListener(l);
-  }, [map, google]);
+    const onClick = (e: MapMouseEvent) => onPickRef.current(e.lngLat.lat, e.lngLat.lng);
+    map.on('click', onClick);
+    return () => { map.off('click', onClick); };
+  }, [map]);
 
   return null;
 }
 
 /** The selected-point pin. Grey "…" while loading, score colour when ready. */
 function SelectedPinMarker({ sel, color, text }: { sel: Selection; color: string; text: string }) {
-  const { map, google } = useMapContext();
-  const markerRef = useRef<google.maps.Marker | null>(null);
+  const { map, gl } = useMapContext();
+  const markerRef = useRef<IconMarker | null>(null);
+  const latest = useRef({ sel, color, text });
+  latest.current = { sel, color, text };
 
   useEffect(() => {
-    markerRef.current ??= new google.maps.Marker({ map, zIndex: 50, title: 'Selected location', optimized: true });
-    markerRef.current.setPosition({ lat: sel.lat, lng: sel.lng });
+    const now = latest.current;
+    const marker = addIconMarker(gl, map, {
+      position: now.sel, url: svgUrl(pinSvg(now.color, now.text)), width: 36, height: 48,
+      anchor: 'bottom', title: 'Selected location', zIndex: 50,
+    });
+    markerRef.current = marker;
+    return () => { marker.remove(); markerRef.current = null; };
+  }, [map, gl]);
+
+  useEffect(() => {
+    markerRef.current?.setPosition({ lat: sel.lat, lng: sel.lng });
     // Leave room for the bottom sheet.
     map.panTo({ lat: sel.lat - 0.003, lng: sel.lng });
-  }, [sel.lat, sel.lng, sel.nonce, map, google]);
+  }, [sel.lat, sel.lng, sel.nonce, map]);
 
   useEffect(() => {
-    markerRef.current?.setIcon({
-      url:        `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(pinSvg(color, text))}`,
-      size:       new google.maps.Size(36, 48),
-      scaledSize: new google.maps.Size(36, 48),
-      anchor:     new google.maps.Point(18, 48),
-    });
-  }, [color, text, google]);
+    markerRef.current?.setIcon(svgUrl(pinSvg(color, text)), 36, 48);
+  }, [color, text]);
 
-  useEffect(() => () => { markerRef.current?.setMap(null); markerRef.current = null; }, []);
   return null;
 }
 
 /** Score markers for the visible area from GET /scores/viewport. */
 function ViewportScoreMarkers({ onSelect }: { onSelect: (lat: number, lng: number, name?: string) => void }) {
-  const { map, google } = useMapContext();
+  const { map, gl } = useMapContext();
   const rawBounds = useMapStore((s) => s.viewportBounds);
   // 4 dp ≈ 11 m: ignore sub-pixel jitter so identical views share a cache entry.
   const key = rawBounds
@@ -189,26 +195,19 @@ function ViewportScoreMarkers({ onSelect }: { onSelect: (lat: number, lng: numbe
     const markers: ViewportMarker[] = (data?.markers ?? []).slice(0, MAX_VIEWPORT_MARKERS);
     const created = markers.map((m) => {
       const isArea = m.kind === 'location';
-      const svg    = markerSvg(m.color, m.score, isArea);
       const size   = isArea ? 30 : 26;
-      const marker = new google.maps.Marker({
+      return addIconMarker(gl, map, {
         position: { lat: m.lat, lng: m.lng },
-        map,
-        icon: {
-          url:        `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
-          size:       new google.maps.Size(size, size),
-          scaledSize: new google.maps.Size(size, size),
-          anchor:     new google.maps.Point(size / 2, size / 2),
-        },
-        title:     `${m.location?.name ?? 'Area'}: ${m.score} (${m.label})`,
-        zIndex:    isArea ? 6 : 5,
-        optimized: true,
+        url:      svgUrl(markerSvg(m.color, m.score, isArea)),
+        width:    size,
+        height:   size,
+        title:    `${m.location?.name ?? 'Area'}: ${m.score} (${m.label})`,
+        zIndex:   isArea ? 6 : 5,
+        onClick:  () => onSelectRef.current(m.lat, m.lng, m.location?.name),
       });
-      marker.addListener('click', () => onSelectRef.current(m.lat, m.lng, m.location?.name));
-      return marker;
     });
-    return () => created.forEach((mk) => { google.maps.event.clearInstanceListeners(mk); mk.setMap(null); });
-  }, [data, map, google]);
+    return () => created.forEach((mk) => mk.remove());
+  }, [data, map, gl]);
 
   return null;
 }
@@ -273,34 +272,29 @@ function EmergencyLayer() {
   );
 }
 
-function UserLocationDot() {
-  const { map, google } = useMapContext();
-  const userPosition    = useMapStore((s) => s.userPosition);
-  const markerRef       = useRef<google.maps.Marker | null>(null);
-
-  useEffect(() => {
-    if (!userPosition) return;
-    const svg = `
+const USER_DOT_URL = svgUrl(`
 <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20">
   <circle cx="10" cy="10" r="9" fill="rgba(124,92,252,0.15)" stroke="rgba(124,92,252,0.4)" stroke-width="1"/>
   <circle cx="10" cy="10" r="5" fill="#7C5CFC" stroke="white" stroke-width="1.5"/>
-</svg>`.trim();
-    const icon = {
-      url:        `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
-      size:       new google.maps.Size(20, 20),
-      scaledSize: new google.maps.Size(20, 20),
-      anchor:     new google.maps.Point(10, 10),
-    };
-    if (!markerRef.current) {
-      markerRef.current = new google.maps.Marker({
-        position: userPosition, map, icon, zIndex: 30, title: 'Your location', optimized: true,
-      });
-    } else {
-      markerRef.current.setPosition(userPosition);
-    }
-  }, [userPosition, map, google]);
+</svg>`);
 
-  useEffect(() => () => { markerRef.current?.setMap(null); }, []);
+function UserLocationDot() {
+  const { map, gl }  = useMapContext();
+  const userPosition = useMapStore((s) => s.userPosition);
+  const markerRef    = useRef<IconMarker | null>(null);
+
+  useEffect(() => {
+    if (!userPosition) return;
+    if (markerRef.current) {
+      markerRef.current.setPosition(userPosition);
+    } else {
+      markerRef.current = addIconMarker(gl, map, {
+        position: userPosition, url: USER_DOT_URL, width: 20, height: 20, title: 'Your location', zIndex: 30,
+      });
+    }
+  }, [userPosition, map, gl]);
+
+  useEffect(() => () => { markerRef.current?.remove(); markerRef.current = null; }, [map]);
   return null;
 }
 

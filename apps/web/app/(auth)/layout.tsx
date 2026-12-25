@@ -170,7 +170,7 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
      *   - Page overlay wrapper: pointer-events-none (passes through)
      *   - Individual UI elements (buttons, chips): pointer-events-auto
      *
-     * This ensures clicks on the empty map area reach Google Maps,
+     * This ensures clicks on the empty map area reach the map,
      * while buttons/chips/sheets still receive clicks.
      */
     <div className="fixed inset-0 overflow-hidden bg-[#0E1117] pointer-events-none">
@@ -181,7 +181,6 @@ export default function AuthLayout({ children }: { children: ReactNode }) {
           className="w-full h-full"
           onViewportChange={handleViewportChange}
           onMapReady={() => setMapReady(true)}
-          showFullscreenControl={false}
         >
           {/*
             PAGE CONTENT — must live INSIDE <MapCanvas> so pages can call
