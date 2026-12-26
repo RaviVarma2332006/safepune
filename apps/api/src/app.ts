@@ -35,6 +35,7 @@ import { env, isTest } from '@/lib/env';
 import { createErrorHandler } from '@/middleware/error-handler';
 import { createErrorLog } from '@/lib/error-log';
 import { httpLogger } from '@/lib/logger';
+import { corsOrigin } from '@/lib/origins';
 import { db, correlationStore } from '@/lib/db';
 import { redis } from '@/lib/redis';
 
@@ -74,17 +75,9 @@ export function createApp(): Application {
   }));
 
   // ── 2. CORS ─────────────────────────────────────────────────────────────
-  // Allowed browser origins come from env CORS_ORIGINS (comma separated).
-  const ALLOWED_ORIGINS = env.CORS_ORIGINS;
-
+  // Allowed browser origins: CORS_ORIGINS and ALLOW_LAN_ORIGINS (lib/origins.ts).
   app.use(cors({
-    origin: (origin, callback) => {
-      // Allow requests with no origin (mobile apps, curl, Postman)
-      if (!origin) return callback(null, true);
-      if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
-      // Not an error: omit the CORS headers so the browser blocks the read.
-      return callback(null, false);
-    },
+    origin:          corsOrigin,
     credentials:     true,              // Allow cookies (JWT httpOnly cookie)
     methods:         ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders:  ['Content-Type', 'Authorization', 'X-Correlation-ID'],

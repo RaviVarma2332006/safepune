@@ -210,6 +210,14 @@ export const envSchema = z.object({
       ).min(1, { message: 'CORS_ORIGINS must list at least one origin' }),
     ),
 
+  // Development only: also accept the web app opened through a private IPv4
+  // address on port 3000 (lib/origins.ts). `npm run dev:lan` turns it on.
+  ALLOW_LAN_ORIGINS: emptyAsUnset(z.enum(['true', 'false']).default('false'))
+    .transform((value) => value === 'true'),
+
+  // Address to listen on. Unset: Node's default. Set by `npm run dev:lan`.
+  API_HOST: emptyAsUnset(z.string().ip().optional()),
+
   // ── SMS (OTP delivery) ────────────────────────────────────────────────────
   // console: print the message in the API terminal (development)
   // sns:     send via AWS SNS (needs AWS_REGION and credentials)
@@ -260,6 +268,13 @@ export const envSchema = z.object({
 })
   .superRefine((value, ctx) => {
     const prod = value.NODE_ENV === 'production';
+    if (value.ALLOW_LAN_ORIGINS && (prod || value.NODE_ENV === 'staging')) {
+      ctx.addIssue({
+        code:    z.ZodIssueCode.custom,
+        path:    ['ALLOW_LAN_ORIGINS'],
+        message: 'ALLOW_LAN_ORIGINS=true is for development only',
+      });
+    }
     if (prod && value.SMS_PROVIDER === 'console') {
       ctx.addIssue({
         code:    z.ZodIssueCode.custom,

@@ -67,6 +67,32 @@ npm run dev                 # turbo: API and web together
 
 Use `127.0.0.1` in `DATABASE_URL` and `REDIS_URL`: on some Windows/Docker setups `localhost` resolves to IPv6 first and can hang.
 
+### Open it from a phone or another laptop on the same Wi-Fi
+
+```bash
+npm run lan:info            # this computer's address, the URL to open, the firewall commands
+npm run dev:lan             # instead of `npm run dev` (stop that one first)
+```
+
+1. Run `npm run lan:info`. It prints the URL, such as `http://192.168.1.20:3000`, and the PowerShell commands that open the Windows Firewall for ports 3000 and 5000 on Private networks and close it again. It only prints them: run them yourself as administrator.
+2. Run `npm run dev:lan` and open the URL on the other device. `http://localhost:3000` keeps working on this computer.
+3. Afterwards stop the server and remove the firewall rule.
+
+`dev:lan` makes both servers listen on `0.0.0.0` and turns on `ALLOW_LAN_ORIGINS` for that run, so the API accepts the web app from private addresses (`10.x`, `172.16-31.x`, `192.168.x.x`, port 3000). The flag is off by default, and the API refuses to start with it in staging or production. No address has to be configured: a page opened through a private address calls the API on the same address (`apps/web/lib/api-base.ts`). `npm run dev:lan -- --host 192.168.1.20` listens on that address only; `localhost` doesn't work then.
+
+**What does not work over plain `http://` on a network address.** Browsers allow these only on `https://` or `localhost`:
+
+| Feature | On the phone |
+|---|---|
+| GPS | Blocked, without a permission prompt. The map has no "you are here" dot, and "use my location" fails in Search, Routes and Report: type a place instead |
+| **Sending an SOS** | **Not possible, because an alert needs the location.** The page says that location permission is blocked and offers Call 112 |
+| Installing the app (PWA), offline page | Not available |
+| Sign in with Google | Not available: Google doesn't accept a private address as an origin |
+
+To test GPS and SOS in Chrome on Android or on another laptop, open `chrome://flags/#unsafely-treat-insecure-origin-as-secure` there, enter the URL from step 1, enable the flag and restart Chrome. Remove it after the test. Safari on iPhone has no such setting.
+
+**WARNING: use `dev:lan` only on a network you trust. Everyone on it can open the app, and over plain `http://` others on it can read the traffic, including login codes and cookies. With `PHONE_OTP_MODE=demo` everyone on it can also sign in to the demo accounts and see their contacts, reports and SOS alerts (see the demo mode warning below).**
+
 Before a demo, run `npm run preflight`. It checks the Docker containers, database and Redis latency (500 ms limit), API health, that an uncached score answers in under 2 s, the web app, that every page loads, seed data counts, scores, heatmap, search, routes, and that no SOS alert is still open. It prints PASS or FAIL per line with a fix hint and exits 1 on any failure.
 
 Before and after a demo, run `npm run demo:reset`. It clears the OTP limits of the demo phones, cancels open SOS alerts of the demo users, deletes every report filed by the demo users in the last 24 hours (seeded reports and other users' reports stay), and restores Ananya's seeded contacts and language. It refuses to run with `NODE_ENV=production` or against a non-local database. The full 5-minute walkthrough, with a troubleshooting table, is in [docs/demo-script.md](docs/demo-script.md).
@@ -143,6 +169,8 @@ Every variable is listed with a comment in [apps/api/.env.example](apps/api/.env
 | `DATABASE_URL`, `REDIS_URL` | api | Postgres and Redis connections (for example `postgresql://postgres:postgres@127.0.0.1:5432/safepune` and `redis://127.0.0.1:6379`; matches `docker-compose.yml`) |
 | `JWT_SECRET` | api | Token signing secret, at least 32 characters |
 | `CORS_ORIGINS` | api | Allowed web origins (`http://localhost:3000`) |
+| `ALLOW_LAN_ORIGINS` | api | `true` also accepts the web app from private network addresses. Development only, off by default; `npm run dev:lan` turns it on |
+| `API_HOST` | api | Address to listen on (optional; set by `npm run dev:lan`) |
 | `SMS_PROVIDER` | api | `console` in development, `sns` in production |
 | `PHONE_OTP_MODE`, `DEMO_OTP` | api | Phone login: `console` (default), `demo` (fixed code for the seeded ordinary users, **never on a real deployment**) or `sms` (not implemented) |
 | `EMAIL_PROVIDER` | api | `console` in development, `smtp` in production (refuses `console` there) |

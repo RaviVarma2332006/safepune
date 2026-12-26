@@ -70,7 +70,8 @@ async function start(): Promise<void> {
 
   // ── Step 5: Start listening ─────────────────────────────────────────────
   await new Promise<void>((resolve) => {
-    server.listen(PORT, () => {
+    // Without API_HOST Node picks its default (every address, IPv6 and IPv4).
+    server.listen({ port: PORT, host: env.API_HOST }, () => {
       console.log(`\n🛡️  SafePune API running at http://localhost:${PORT}`);
       console.log(`   Health: http://localhost:${PORT}/health`);
       console.log(`   Env:    ${env.NODE_ENV}\n`);
@@ -79,6 +80,9 @@ async function start(): Promise<void> {
   });
 
   logLoginWarnings();
+  if (env.ALLOW_LAN_ORIGINS) {
+    logger.warn('ALLOW_LAN_ORIGINS is on: the web app may call this API from any private network address on port 3000');
+  }
 
   // ── Step 6: Register graceful shutdown handlers ─────────────────────────
   const shutdown = createShutdownHandler(server);
