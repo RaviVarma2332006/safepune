@@ -5,7 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import { formatConsoleBox, printConsoleBox } from '@/lib/console-box';
 import { createCompactHttpLogger } from '@/lib/http-log';
 
-const otp = { title: 'SMS (x)', fields: ['To: 1'], text: 'Your SafePune verification code is 300716. Valid for 5 minutes. Do not share this code with anyone.' };
+const otp = { title: 'SMS (x)', fields: ['To: 1'], text: 'Your SafePune verification code is 300716. Valid for 10 minutes. Do not share this code with anyone.' };
 const sos = { title: 'SMS (x)', fields: ['To: 1'], text: 'SOS: https://maps.google.com/?q=18.520412,73.856712 code 123456' };
 
 describe('console box', () => {

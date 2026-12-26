@@ -135,7 +135,7 @@ OPTIONS /api/v1/auth/request-otp   Origin: http://localhost:3000
        Access-Control-Allow-Headers: Content-Type,Authorization,X-Correlation-ID
 
 POST /api/v1/auth/request-otp {"phone":"+919900000005"}
-  {"success":true,"data":{"message":"OTP sent","expires_in":300,"retry_after":60}}
+  {"success":true,"data":{"message":"OTP sent","expires_in":600,"retry_after":60}}
 
 POST /api/v1/auth/verify-otp   (no Origin header: curl, mobile, scripts. A browser request, i.e. one with an
   Origin header, gets the same body without access_token / refresh_token: tokens only travel as httpOnly cookies)
@@ -578,12 +578,12 @@ Measured: 2 document loads, 0 HTTP redirects, stable for 20 s. The api-client ne
 
 ## 14. Email OTP login as built (2026-12-23)
 
-Same OTP rules as the phone flow (one implementation in `services/auth.service.ts`): a 6-digit code valid 5 minutes, 60 s resend cooldown, 5 sends per address per hour (fixed window), 5 wrong codes → the address is locked for 15 minutes. Per IP: 10 requests per hour and 20 verifications per 15 minutes, counted separately from the phone endpoints.
+Same OTP rules as the phone flow (one implementation in `services/auth.service.ts`): a 6-digit code valid 10 minutes (phone and email), 60 s resend cooldown, 5 sends per address per hour (fixed window), 5 wrong codes → the address is locked for 15 minutes. Per IP: 10 requests per hour and 20 verifications per 15 minutes, counted separately from the phone endpoints.
 
 **Address rules (`emailSchema`).** Trimmed and lowercased first, so one inbox is always one account. More than 320 characters → refused before anything else. Otherwise: at most 254 characters, a local part of at most 64, a host-name domain with a 2+ letter TLD (no IP literals), and no disposable or reserved domain (mailinator, yopmail, 10minutemail…, `example.com/net/org`, `.test`, `.example`, `.invalid`, `.localhost`, `.local`). Failures → 400 `VALIDATION_ERROR` with `fields.email`.
 
 ### `POST /auth/request-email-otp` `{email}`
-200 `{message: "OTP sent", expires_in: 300, retry_after: 60}`, whether or not the address has an account, and also for a suspended one: the endpoint never looks the address up. 429 `OTP_COOLDOWN` (+ `Retry-After`), 429 `RATE_LIMITED` (address or IP), 503 `EMAIL_FAILED` (delivery failed; the code and cooldown are rolled back). None of these depend on whether an account exists.
+200 `{message: "OTP sent", expires_in: 600, retry_after: 60}`, whether or not the address has an account, and also for a suspended one: the endpoint never looks the address up. 429 `OTP_COOLDOWN` (+ `Retry-After`), 429 `RATE_LIMITED` (address or IP), 503 `EMAIL_FAILED` (delivery failed; the code and cooldown are rolled back), 503 `EMAIL_NOT_CONFIGURED` (`EMAIL_PROVIDER=smtp` with SMTP settings missing; nothing is counted). None of these depend on whether an account exists.
 
 ### `POST /auth/verify-email-otp` `{email, otp}`
 Same response, status codes and cookies as `verify-otp`: 201 + `is_new_user: true` when it created the account, else 200; httpOnly `access_token` / `refresh_token`; no token strings in the body for browser requests (with `Origin`). Errors: 410 `OTP_EXPIRED` (none on file, expired, or already used), 401 `INVALID_OTP`, 429 `TOO_MANY_ATTEMPTS`, 403 `ACCOUNT_SUSPENDED` (only after a correct code, i.e. only to whoever reads that inbox). Refresh rotation, reuse detection and "logout kills the access token" (section 13) are unchanged and apply to these sessions as well.
@@ -592,6 +592,11 @@ Same response, status codes and cookies as `verify-otp`: 201 + `is_new_user: tru
 
 **Schema (migration 014).** `users.phone` is nullable. New columns `email` (lowercase CHECK) and `email_verified_at`. CHECKs `users_email_verified` (an email is always verified) and `users_has_login_method` (phone or email). The phone uniqueness and E.164 rules still apply to every non-NULL phone.
 
-**Delivery (`lib/mailer.ts`, `EMAIL_PROVIDER`).** `console` (development default) prints a bright boxed "EMAIL (EMAIL_PROVIDER=console, not actually sent)" block with the banner ">>> OTP CODE <<<" in the API terminal (`lib/console-box.ts`, shared with SMS). `smtp` (production default; `console` is refused in production) sends with nodemailer, using `SMTP_HOST`, `SMTP_PORT` (465 = TLS, else STARTTLS), `SMTP_USER`/`SMTP_PASS` and `EMAIL_FROM`. nodemailer is loaded on first use and is not a dependency: `npm i nodemailer -w safepune-api` where smtp is used.
+**Delivery (`lib/mailer.ts`, `EMAIL_PROVIDER`).** `console` (development default) prints a bright boxed "EMAIL (EMAIL_PROVIDER=console, not actually sent)" block with the banner ">>> OTP CODE <<<" in the API terminal (`lib/console-box.ts`, shared with SMS). `smtp` (production default; `console` is refused in production) sends with nodemailer, using `SMTP_HOST`, `SMTP_PORT` (465 = TLS, else STARTTLS), `SMTP_USER`/`SMTP_PASS` and `SMTP_FROM`; the code is not logged. SMTP errors are logged without the server's text, because it can quote the address.
+
+**Phone modes (`PHONE_OTP_MODE`).** `console` (default): as above, any number. `demo`: only the 8 seeded numbers (`lib/demo-login.ts`), with the fixed code `DEMO_OTP`; nothing is sent. Any other number → 403 `SMS_NOT_ENABLED` on `request-otp` and `verify-otp`, before any account lookup. `sms`: 501 `NOT_IMPLEMENTED`. All limits apply in every mode. Email codes are random and never equal `DEMO_OTP` in demo mode.
+
+### `GET /auth/login-options`
+Public. 200 `{phone_otp_mode: "console" | "demo" | "sms", demo_otp, demo_phones}`. `demo_otp` is null and `demo_phones` empty unless the mode is `demo`; the login page uses them for its demo note.
 
 **Redis keys.** `otp:email:{h}`, `otp:attempts:email:{h}`, `otp:requests:email:{h}`, `otp:cooldown:email:{h}`, with `h = sha256(address)`, so no address appears in key names. Logs show `email: "sha256:<12 hex>"`, never the address.

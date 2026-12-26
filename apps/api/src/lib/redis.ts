@@ -5,7 +5,7 @@
  *
  * WHAT REDIS IS USED FOR IN SAFEPUNE:
  *   - Safety score cache      TTL 5 min  key: sp:score:{geohash}:{timeWindow}
- *   - OTP storage             TTL 5 min  key: sp:otp:{phone}
+ *   - OTP storage             TTL 10 min key: sp:otp:{phone}
  *   - OTP attempt counter     TTL 15 min key: sp:otp:attempts:{phone}
  *   - Rate limiting           TTL varies key: sp:rl:{endpoint}:{ip}
  *   - Heatmap data cache      TTL 60 sec key: sp:heatmap:{type}:{days}

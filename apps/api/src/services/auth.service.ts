@@ -21,10 +21,17 @@
  *                          new accounts)
  *
  * Phone and email OTPs share one implementation (issueOtp / redeemOtp):
- * 6 digits, 5-minute validity, 60 s resend cooldown, 5 sends per hour per
+ * 6 digits, 10-minute validity, 60 s resend cooldown, 5 sends per hour per
  * phone / address (fixed window), 5 wrong codes → 15-minute lockout, and a
  * correct code is consumed atomically (redis.deleteIfEquals), so two
  * concurrent verifications of one code can't both succeed.
+ *
+ * PHONE_OTP_MODE (lib/env.ts) decides how phone codes work: console (random
+ * code through lib/sns), demo (no SMS; only the seeded numbers, with the fixed
+ * code DEMO_OTP) or sms (NOT_IMPLEMENTED). The mode changes only which code is
+ * stored and who may ask for one: cooldown, hourly limit, lockout and single
+ * use are the same in every mode. Emails always get a random code that is
+ * never equal to DEMO_OTP.
  *
  * NO ACCOUNT ENUMERATION (email): request-email-otp does not look the address
  * up at all; its answers (sent / cooldown / hourly limit) depend only on the
@@ -53,7 +60,7 @@
  *     }
  *
  * REDIS KEYS USED (all under the 'sp:' prefix applied by lib/redis.ts):
- *   otp:{phone}            — SHA-256 hash of current OTP, TTL 5 min
+ *   otp:{phone}            — SHA-256 hash of current OTP, TTL 10 min
  *   otp:attempts:{phone}   — failed verification counter, TTL 15 min
  *   otp:requests:{phone}   — hourly request counter, fixed window (TTL set on the first request)
  *   otp:cooldown:{phone}   — 60 s resend cooldown (SET NX EX)
@@ -71,6 +78,8 @@ import axios from 'axios';
 import { db } from '@/lib/db';
 import { redis } from '@/lib/redis';
 import { jwt, AuthTokenError } from '@/lib/jwt';
+import { env, missingSmtpVars } from '@/lib/env';
+import { DEMO_PHONES, isDemoPhone } from '@/lib/demo-login';
 import { sns } from '@/lib/sns';
 import { mailer } from '@/lib/mailer';
 import { authLogger } from '@/lib/logger';
@@ -132,12 +141,11 @@ export class OtpCooldownError extends AuthServiceError {
   }
 }
 
-/** The SMS provider (AWS SNS) or the mail provider failed to deliver the OTP. */
+/** The SMS provider (AWS SNS) or the mail provider failed to deliver the OTP. The cause is only logged. */
 export class OtpSendFailedError extends AuthServiceError {
-  constructor(cause?: string, target: OtpTarget = 'phone') {
-    const what = target === 'phone' ? 'SMS' : 'email';
+  constructor(target: OtpTarget = 'phone') {
     super(
-      cause ? `Failed to send OTP ${what}: ${cause}` : `Failed to send OTP ${what}`,
+      `We couldn't send the ${target === 'phone' ? 'SMS' : 'email'} right now. Please try again in a minute.`,
       target === 'phone' ? 'SMS_FAILED' : 'EMAIL_FAILED',
       503,
     );
@@ -145,7 +153,31 @@ export class OtpSendFailedError extends AuthServiceError {
   }
 }
 
-/** No OTP exists for this phone, or it has expired (5-minute TTL elapsed). */
+/** EMAIL_PROVIDER=smtp, but SMTP_* values are missing (the server log names them). */
+export class EmailNotConfiguredError extends AuthServiceError {
+  constructor() {
+    super("Email sign-in isn't set up on this server yet.", 'EMAIL_NOT_CONFIGURED', 503);
+    this.name = 'EmailNotConfiguredError';
+  }
+}
+
+/** PHONE_OTP_MODE=demo and the number is not one of the seeded demo numbers. */
+export class SmsNotEnabledError extends AuthServiceError {
+  constructor() {
+    super("SMS isn't enabled in this demo, use email instead.", 'SMS_NOT_ENABLED', 403);
+    this.name = 'SmsNotEnabledError';
+  }
+}
+
+/** PHONE_OTP_MODE=sms: no real SMS provider is wired up yet. */
+export class SmsNotImplementedError extends AuthServiceError {
+  constructor() {
+    super("Sign-in by SMS isn't available yet, use email instead.", 'NOT_IMPLEMENTED', 501);
+    this.name = 'SmsNotImplementedError';
+  }
+}
+
+/** No OTP exists for this phone, or it has expired (10-minute TTL elapsed). */
 export class OtpExpiredError extends AuthServiceError {
   constructor() {
     super('OTP has expired or was never requested. Request a new OTP.', 'OTP_EXPIRED', 410);
@@ -255,7 +287,7 @@ const OTP_MIN = 100_000;
 const OTP_MAX = 999_999;
 
 /** How long an OTP remains valid in Redis before expiring. */
-const OTP_TTL_SECONDS = 5 * 60; // 5 minutes
+const OTP_TTL_SECONDS = 10 * 60; // 10 minutes (the OTP messages below say so)
 
 /** Failed-attempt counter lockout window. */
 const OTP_ATTEMPTS_TTL_SECONDS = 15 * 60; // 15 minutes
@@ -296,9 +328,15 @@ const GOOGLE_TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo';
  * Generate a cryptographically random 6-digit OTP.
  * crypto.randomInt is uniform over [min, max) — using OTP_MAX + 1 ensures
  * 999999 is reachable and the result is always exactly 6 digits.
+ * In demo mode the published DEMO_OTP is never drawn, so it can't open an
+ * email account even by chance.
  */
 function generateOtp(): string {
-  return crypto.randomInt(OTP_MIN, OTP_MAX + 1).toString();
+  let otp: string;
+  do {
+    otp = crypto.randomInt(OTP_MIN, OTP_MAX + 1).toString();
+  } while (env.PHONE_OTP_MODE === 'demo' && otp === env.DEMO_OTP);
+  return otp;
 }
 
 /**
@@ -435,12 +473,14 @@ function emailLogRef(emailHash: string): { email: string } {
 /**
  * Cooldown → hourly counter → store the hashed code → deliver.
  * A refused cooldown doesn't count towards the hourly limit; a failed
- * delivery removes the code and the cooldown again.
+ * delivery removes the code and the cooldown again. `otp` is random unless
+ * the caller passes one (only the demo phone login does).
  */
 async function issueOtp(
   keys: OtpKeys,
   deliver: (otp: string) => Promise<void>,
   log: Record<string, unknown>,
+  otp: string = generateOtp(),
 ): Promise<{ expiresIn: number; retryAfter: number }> {
   // ── Resend cooldown (does not consume the hourly quota) ──────────────────
   if (!(await redis.setNx(keys.cooldown, '1', OTP_RESEND_COOLDOWN_SECONDS))) {
@@ -455,8 +495,7 @@ async function issueOtp(
     throw new OtpRateLimitError(keys.target);
   }
 
-  // ── Generate and store the OTP (hashed) ──────────────────────────────────
-  const otp = generateOtp();
+  // ── Store the OTP (hashed) ───────────────────────────────────────────────
   await redis.set(keys.otp, hashOtp(otp), OTP_TTL_SECONDS);
 
   // A fresh OTP means a fresh set of attempts.
@@ -465,10 +504,10 @@ async function issueOtp(
   try {
     await deliver(otp);
   } catch (err) {
-    authLogger.error({ ...log, err: (err as Error).message }, 'OTP delivery failed');
+    authLogger.error({ ...log, reason: (err as Error).message }, 'OTP delivery failed');
     // Roll back so the user isn't stuck with a code that never arrived.
     await redis.del(keys.otp, keys.cooldown);
-    throw new OtpSendFailedError((err as Error).message, keys.target);
+    throw new OtpSendFailedError(keys.target);
   }
 
   authLogger.info({ ...log, channel: keys.target }, 'OTP sent');
@@ -493,7 +532,7 @@ async function redeemOtp(keys: OtpKeys, otp: string, log: Record<string, unknown
   }
 
   const storedHash = await redis.get<string>(keys.otp);
-  // No OTP on file — never requested, the 5-minute TTL elapsed, or used.
+  // No OTP on file — never requested, the 10-minute TTL elapsed, or used.
   if (!storedHash) throw new OtpExpiredError();
 
   const submittedHash = hashOtp(otp);
@@ -518,7 +557,23 @@ async function redeemOtp(keys: OtpKeys, otp: string, log: Record<string, unknown
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Generate and send a 6-digit OTP to a phone number via SMS.
+ * Who may use phone login in the current PHONE_OTP_MODE. Runs before any
+ * account lookup, for requesting and for verifying a code.
+ *
+ * @returns the fixed code for a seeded number in demo mode, else undefined
+ * @throws SmsNotEnabledError | SmsNotImplementedError
+ */
+function checkPhoneMode(phone: string): string | undefined {
+  if (env.PHONE_OTP_MODE === 'sms') throw new SmsNotImplementedError();
+  if (env.PHONE_OTP_MODE !== 'demo') return undefined;
+  // env.ts guarantees DEMO_OTP in demo mode; without it nobody gets in.
+  if (!isDemoPhone(phone) || !env.DEMO_OTP) throw new SmsNotEnabledError();
+  return env.DEMO_OTP;
+}
+
+/**
+ * Generate and send a 6-digit OTP to a phone number via SMS. In demo mode
+ * nothing is sent: the fixed code is stored for the seeded number instead.
  *
  * Rate limiting: max 5 SMS sends per phone per hour (Redis counter,
  * `otp:requests:{phone}`). This is the primary defence against SMS toll
@@ -531,6 +586,8 @@ async function redeemOtp(keys: OtpKeys, otp: string, log: Record<string, unknown
  * @param context Optional IP/User-Agent for logging
  * @returns       `{ expiresIn, retryAfter }` — both in seconds
  *
+ * @throws SmsNotEnabledError    in demo mode, for a number that isn't seeded
+ * @throws SmsNotImplementedError in sms mode
  * @throws AccountSuspendedError if the account exists and is suspended
  * @throws OtpCooldownError      if an OTP was sent less than 60 s ago
  * @throws OtpRateLimitError     if 5 OTPs were already sent this hour
@@ -540,6 +597,8 @@ async function requestOtp(
   phone: string,
   context: AuthContext = {},
 ): Promise<{ expiresIn: number; retryAfter: number }> {
+  const demoOtp = checkPhoneMode(phone);
+
   // ── Block suspended accounts before sending any SMS ──────────────────────
   const existingUser = await userRepository.findByPhone(phone);
   if (existingUser && !existingUser.isActive) {
@@ -549,11 +608,15 @@ async function requestOtp(
 
   return issueOtp(
     phoneKeys(phone),
-    (otp) => sns.sendSms(
-      phone,
-      `Your SafePune verification code is ${otp}. Valid for 5 minutes. Do not share this code with anyone.`,
-    ),
+    async (otp) => {
+      if (demoOtp) return; // nothing to send: the login page shows the code
+      await sns.sendSms(
+        phone,
+        `Your SafePune verification code is ${otp}. Valid for 10 minutes. Do not share this code with anyone.`,
+      );
+    },
     { phone, ip: context.ip },
+    demoOtp,
   );
 }
 
@@ -577,6 +640,7 @@ async function verifyOtp(
   otp: string,
   context: AuthContext = {},
 ): Promise<VerifyOtpResult> {
+  checkPhoneMode(phone);
   await redeemOtp(phoneKeys(phone), otp, { phone, ip: context.ip });
 
   // ── Find or create the user ──────────────────────────────────────────────
@@ -635,22 +699,27 @@ async function completeOtpLogin(
  * Deliberately no account lookup: the reply must be the same whether or not
  * the address belongs to an account (or to a suspended one).
  *
+ * @throws EmailNotConfiguredError (smtp without its settings; costs no attempt)
  * @throws OtpCooldownError | OtpRateLimitError | OtpSendFailedError (EMAIL_FAILED)
  */
 async function requestEmailOtp(
   email: string,
   context: AuthContext = {},
 ): Promise<{ expiresIn: number; retryAfter: number }> {
+  if (env.EMAIL_PROVIDER === 'smtp') {
+    const missing = missingSmtpVars(env);
+    if (missing.length > 0) {
+      authLogger.error({ missing }, 'Email OTP refused — SMTP settings missing in apps/api/.env');
+      throw new EmailNotConfiguredError();
+    }
+  }
   const emailHash = UserModel.hashEmail(email);
   return issueOtp(
     emailKeys(emailHash),
     (otp) => mailer.sendMail({
       to:      email,
       subject: `${otp} is your SafePune verification code`,
-      text:
-        `Your SafePune verification code is ${otp}. It is valid for 5 minutes.\n` +
-        'Do not share this code with anyone. SafePune will never ask you for it.\n' +
-        'If you did not try to sign in, you can ignore this email.',
+      text:    `Your SafePune code is ${otp}, valid for 10 minutes. This is a demo app.`,
     }),
     { ...emailLogRef(emailHash), ip: context.ip },
   );
@@ -707,6 +776,19 @@ async function verifyEmailOtp(
   }
 
   return completeOtpLogin(user, isNewUser, context, log);
+}
+
+/**
+ * What the login page needs to know about phone login. The demo code is public
+ * by design (the page prints it), and only present in demo mode.
+ */
+function getLoginOptions(): { phoneOtpMode: string; demoOtp: string | null; demoPhones: readonly string[] } {
+  const demo = env.PHONE_OTP_MODE === 'demo';
+  return {
+    phoneOtpMode: env.PHONE_OTP_MODE,
+    demoOtp:      demo ? env.DEMO_OTP ?? null : null,
+    demoPhones:   demo ? DEMO_PHONES : [],
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -976,4 +1058,5 @@ export const authService = {
   refreshAccessToken,
   logout,
   verifyGoogleToken,
+  getLoginOptions,
 } as const;

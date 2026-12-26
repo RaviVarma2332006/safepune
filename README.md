@@ -75,7 +75,7 @@ Before and after a demo, run `npm run demo:reset`. It clears the OTP limits of t
 
 ## Demo accounts and OTP login
 
-Login is by phone number or email address and a one-time code (the Phone / Email tabs on the login page). In development `SMS_PROVIDER=console` and `EMAIL_PROVIDER=console`, so nothing is sent: the code is printed in the API terminal (the `npm run dev` output) in a bright yellow box with the banner ">>> OTP CODE <<<". Each request is logged on one line; set `LOG_LEVEL=debug` in `apps/api/.env` for full request details. The API rate-limits OTP requests per phone and per address, with a 60-second cooldown between codes, so don't request codes in a fast loop.
+Login is by phone number or email address and a one-time code (the Phone / Email tabs on the login page). In development `SMS_PROVIDER=console` and `EMAIL_PROVIDER=console`, so nothing is sent: the code is printed in the API terminal (the `npm run dev` output) in a bright yellow box with the banner ">>> OTP CODE <<<". Each request is logged on one line; set `LOG_LEVEL=debug` in `apps/api/.env` for full request details. A code is valid for 10 minutes. The API rate-limits OTP requests per phone and per address, with a 60-second cooldown between codes, so don't request codes in a fast loop.
 
 An email login with a new address creates an email-only account (no phone). A phone account and an email account of the same person stay separate; to use both, add the email on the Profile page (it is verified with a code, and refused if another account already has it).
 
@@ -89,6 +89,39 @@ An email login with a new address creates an email-only account (no phone). A ph
 | +91 99000 00006 | Ananya Nair | user | 3 trusted contacts (best for the SOS demo) |
 | +91 99000 00007 | Kavita Thorat | user | 2 trusted contacts |
 | +91 99000 00008 | Sneha Wagh | user | |
+
+### Phone login: `PHONE_OTP_MODE`
+
+| Mode | What happens |
+|---|---|
+| `console` (default) | A random code for any number, printed in the API terminal |
+| `demo` | No SMS. Only the 8 numbers above can sign in, with the fixed code `DEMO_OTP`, which the login page shows. Any other number gets `SMS_NOT_ENABLED` and is told to use email |
+| `sms` | Reserved for a real SMS provider, not implemented: phone login answers `NOT_IMPLEMENTED` |
+
+For demo mode set `PHONE_OTP_MODE=demo` and `DEMO_OTP=123456` (any 6 digits) in `apps/api/.env`. The API refuses to start in demo mode without `DEMO_OTP`, and logs a warning when demo mode is on. The fixed code never works for an email address or another number. Rate limits are the same in every mode, so visitors who share one demo number also share its 5 codes per hour.
+
+**WARNING: never enable demo mode on a real deployment. Everyone who opens the login page can sign in as the seeded users, including the super admin and city admin accounts, and admin accounts can see where every person with an active SOS alert is.**
+
+### Real emails: `EMAIL_PROVIDER=smtp`
+
+Use a throwaway Gmail account, not your own: its address is visible to everyone who gets a code.
+
+1. Create a new Google account and turn on 2-Step Verification (Google Account → Security).
+2. Open https://myaccount.google.com/apppasswords, create an app password named "SafePune", and copy the 16 characters without the spaces.
+3. Set these in `apps/api/.env` and restart `npm run dev`:
+
+   ```
+   EMAIL_PROVIDER=smtp
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_USER=your-throwaway@gmail.com
+   SMTP_PASS=the16characterpassword
+   SMTP_FROM=SafePune Demo <your-throwaway@gmail.com>
+   ```
+
+4. Sign in with an address you can read. The first emails may land in spam.
+
+With `smtp`, codes are not printed in the terminal. If a setting is missing, email login answers `EMAIL_NOT_CONFIGURED` and the API log names the variable (in production the API refuses to start); if the server refuses the message, it answers `EMAIL_FAILED`. Delete the app password in the Google account when the demo is over.
 
 Only `/sos` and `/profile` require a login. The map pages (`/dashboard`, `/search`, `/routes`, `/heatmap`, `/location/*`, `/report`) are public.
 
@@ -111,8 +144,9 @@ Every variable is listed with a comment in [apps/api/.env.example](apps/api/.env
 | `JWT_SECRET` | api | Token signing secret, at least 32 characters |
 | `CORS_ORIGINS` | api | Allowed web origins (`http://localhost:3000`) |
 | `SMS_PROVIDER` | api | `console` in development, `sns` in production |
+| `PHONE_OTP_MODE`, `DEMO_OTP` | api | Phone login: `console` (default), `demo` (fixed code for the seeded numbers, **never on a real deployment**) or `sms` (not implemented) |
 | `EMAIL_PROVIDER` | api | `console` in development, `smtp` in production (refuses `console` there) |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | api | SMTP server and sender for `EMAIL_PROVIDER=smtp`; needs `npm i nodemailer -w safepune-api` (not installed by default) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | api | SMTP server and sender for `EMAIL_PROVIDER=smtp` |
 | `ROUTING_PROVIDER` | api | `osm` (public Valhalla, default) or `google` (Routes API, needs billing) |
 | `GEOCODER_USER_AGENT` | api | User-Agent sent to Photon/Nominatim |
 | `NEXT_PUBLIC_API_URL` | web | API base URL (`http://localhost:5000/api`) |
@@ -141,7 +175,7 @@ Web linting is not configured: there is no ESLint config, so `next lint` would o
 - **Public map tiles.** The map background comes from the free OpenFreeMap server, which has no uptime guarantee. If it is down, the map background stays plain (dark or light, like the theme), and scores, pins, routes, the heatmap and SOS keep working.
 - **Sample data.** The crime and heatmap data is synthetic: 558 generated incidents plus a few hand-written seed records. It is not real Pune police data, and the scores are only as good as this data. The police stations and hospitals are also a seeded sample set (15 police stations, 14 hospitals), not a complete directory of Pune.
 - **Public routing and search servers.** Routing uses the public Valhalla server, and search uses the public Photon and Nominatim instances. They have fair-use limits and are not meant for production traffic. The Google Routes provider exists but needs billing.
-- **SMS and email.** In development, SMS messages (OTP codes and SOS alerts) and OTP emails are printed to the API console and not sent. `EMAIL_PROVIDER=smtp` needs nodemailer installed (`npm i nodemailer -w safepune-api`); it is loaded only when used.
+- **SMS and email.** In development, SMS messages (OTP codes and SOS alerts) and OTP emails are printed to the API console and not sent. `EMAIL_PROVIDER=smtp` sends real emails; there is no real SMS login (`PHONE_OTP_MODE=sms` is not implemented).
 - **No account merging.** Signing in by email with a new address creates a separate account; a phone account and an email account of the same person are not merged. An email-only account has no phone number and can't add one yet (there is no phone-linking endpoint).
 - **No push notifications.** There is no FCM or web push; SOS contacts are reached by SMS only.
 - **No media upload.** Reports are text and location only, with no photos or audio.

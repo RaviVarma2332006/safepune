@@ -21,7 +21,7 @@ import Link from 'next/link';
 
 import { CONTACTS_QUERY_KEY, useContacts } from '@/hooks/useContacts';
 import { useHideMapControls } from '@/hooks/useHideMapControls';
-import { getApiErrorMessage, getApiFieldErrors, isApiError } from '@/lib/api-client';
+import { getApiErrorMessage, getCodeSendError, getApiFieldErrors, isApiError } from '@/lib/api-client';
 import {
   addContact,
   CONTACT_PHONE_RE,
@@ -175,7 +175,7 @@ function emailError(err: unknown): string {
   if (isApiError(err, 'TOO_MANY_ATTEMPTS')) return 'Too many incorrect codes. Try again in 15 minutes.';
   if (isApiError(err, 'RATE_LIMITED'))      return 'Too many codes requested. Please wait an hour before trying again.';
   if (isApiError(err, 'EMAIL_IN_USE'))      return 'This address already belongs to another SafePune account.';
-  return getApiErrorMessage(err);
+  return getCodeSendError(err) ?? getApiErrorMessage(err);
 }
 
 function EmailSection() {

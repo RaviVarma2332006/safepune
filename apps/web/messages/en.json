@@ -80,7 +80,7 @@
     "sendOtp": "Send OTP",
     "enterOtp": "Enter your OTP",
     "otpSentTo": "We sent a 6-digit code to",
-    "otpExpiry": "Valid for 5 minutes",
+    "otpExpiry": "Valid for 10 minutes",
     "verifyOtp": "Verify OTP",
     "resendOtp": "Resend OTP",
     "resendIn": "Resend in {seconds}s",

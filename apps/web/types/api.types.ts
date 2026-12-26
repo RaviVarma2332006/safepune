@@ -76,10 +76,19 @@ export type ApiResponse<T = unknown> = ApiSuccessResponse<T> | ApiErrorResponse;
 /** POST /api/v1/auth/request-otp — response */
 export interface RequestOtpResponse {
   message:     string;
-  /** Seconds until the OTP expires (300 = 5 minutes) */
+  /** Seconds until the OTP expires (600 = 10 minutes) */
   expiresIn:   number;
   /** Advisory cooldown before the client can request another OTP (60s) */
   retryAfter:  number;
+}
+
+/** GET /api/v1/auth/login-options — response */
+export interface LoginOptionsResponse {
+  phoneOtpMode: 'console' | 'demo' | 'sms';
+  /** The fixed demo code; null unless phoneOtpMode is 'demo' */
+  demoOtp:      string | null;
+  /** E.164 numbers the demo code works for; empty unless phoneOtpMode is 'demo' */
+  demoPhones:   string[];
 }
 
 /** POST /api/v1/auth/verify-otp — response */

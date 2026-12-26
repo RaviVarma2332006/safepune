@@ -1,15 +1,18 @@
 /**
  * Email login building blocks without Docker: address validation and
  * normalisation, the EMAIL_PROVIDER env rules, and both mailer providers
- * (smtp with a virtual nodemailer mock: nodemailer isn't installed).
+ * (smtp with nodemailer mocked: nothing is ever sent).
  */
 
 import { emailSchema, RequestEmailOtpSchema, UpdateUserSchema, VerifyEmailOtpSchema } from '@/schemas/user.schema';
-import { envSchema } from '@/lib/env';
+import { env, envSchema, missingSmtpVars } from '@/lib/env';
 
-const createTransport = jest.fn();
-const transportSend   = jest.fn();
-jest.mock('nodemailer', () => ({ createTransport }), { virtual: true });
+const mockCreateTransport = jest.fn();
+const transportSend       = jest.fn();
+jest.mock('nodemailer', () => ({
+  __esModule: true,
+  default: { createTransport: (options: unknown) => mockCreateTransport(options) },
+}));
 
 describe('emailSchema', () => {
   test('trims and lowercases', () => {
@@ -74,21 +77,36 @@ describe('EMAIL_PROVIDER env rules', () => {
   });
 
   test('refuses console in production', () => {
-    expect(issues({ NODE_ENV: 'production', SMS_PROVIDER: 'sns', EMAIL_PROVIDER: 'console', SMTP_HOST: 'h', EMAIL_FROM: 'a@b.in' }))
+    expect(issues({ NODE_ENV: 'production', SMS_PROVIDER: 'sns', EMAIL_PROVIDER: 'console', SMTP_HOST: 'h', SMTP_FROM: 'a@b.in' }))
       .toEqual([expect.stringContaining('EMAIL_PROVIDER: EMAIL_PROVIDER=console would print OTPs')]);
   });
 
-  test('production defaults to smtp, which needs SMTP_HOST and EMAIL_FROM', () => {
+  test('production defaults to smtp, which needs SMTP_HOST and SMTP_FROM', () => {
     expect(issues({ NODE_ENV: 'production', SMS_PROVIDER: 'sns' })).toEqual([
       'SMTP_HOST: required when EMAIL_PROVIDER=smtp',
-      'EMAIL_FROM: required when EMAIL_PROVIDER=smtp',
+      'SMTP_FROM: required when EMAIL_PROVIDER=smtp',
     ]);
-    const r = envSchema.safeParse({ ...base, NODE_ENV: 'production', SMS_PROVIDER: 'sns', SMTP_HOST: 'smtp.x.in', EMAIL_FROM: 'SafePune <no-reply@x.in>' });
+    const r = envSchema.safeParse({ ...base, NODE_ENV: 'production', SMS_PROVIDER: 'sns', SMTP_HOST: 'smtp.x.in', SMTP_FROM: 'SafePune <no-reply@x.in>' });
     expect(r.success && [r.data.EMAIL_PROVIDER, r.data.SMTP_PORT]).toEqual(['smtp', 587]);
   });
 
-  test('SMTP_USER and SMTP_PASS go together', () => {
-    expect(issues({ SMTP_USER: 'me' })).toEqual(['SMTP_PASS: SMTP_USER and SMTP_PASS must be set together']);
+  test('missing SMTP settings: production refuses to start, development starts and lists them', () => {
+    expect(issues({ NODE_ENV: 'production', SMS_PROVIDER: 'sns', SMTP_HOST: 'h', SMTP_FROM: 'a@b.in', SMTP_USER: 'me' }))
+      .toEqual(['SMTP_PASS: required when EMAIL_PROVIDER=smtp']);
+    // Empty values, as in .env.example, count as missing.
+    const r = envSchema.safeParse({ ...base, EMAIL_PROVIDER: 'smtp', SMTP_HOST: '', SMTP_PORT: '', SMTP_USER: 'me', SMTP_PASS: '', SMTP_FROM: '' });
+    expect(r.success && missingSmtpVars(r.data)).toEqual(['SMTP_HOST', 'SMTP_PASS', 'SMTP_FROM']);
+    expect(missingSmtpVars({ SMTP_HOST: 'h', SMTP_FROM: 'a@b.in' })).toEqual([]);
+  });
+
+  test('PHONE_OTP_MODE defaults to console; demo needs an explicit 6-digit DEMO_OTP', () => {
+    const r = envSchema.safeParse(base);
+    expect(r.success && r.data.PHONE_OTP_MODE).toBe('console');
+    expect(issues({ PHONE_OTP_MODE: 'demo' })).toEqual([expect.stringContaining('DEMO_OTP: must be set explicitly')]);
+    expect(issues({ PHONE_OTP_MODE: 'demo', DEMO_OTP: '' })).toEqual([expect.stringContaining('DEMO_OTP: must be set explicitly')]);
+    expect(issues({ PHONE_OTP_MODE: 'demo', DEMO_OTP: '12345' })).toEqual([expect.stringContaining('exactly 6 digits')]);
+    expect(issues({ PHONE_OTP_MODE: 'demo', DEMO_OTP: '123456' })).toEqual([]);
+    expect(issues({ PHONE_OTP_MODE: 'whatsapp' })).toHaveLength(1);
   });
 });
 
@@ -105,23 +123,52 @@ describe('mailer providers', () => {
     expect(out).toContain('Your code is 123456.');
   });
 
-  test('smtp loads nodemailer lazily, once, and sends with EMAIL_FROM', async () => {
-    createTransport.mockReturnValue({ sendMail: transportSend });
-    transportSend.mockResolvedValue({ messageId: 'x' });
-    const { smtpMailer } = await import('@/lib/mailer');
-    expect(createTransport).not.toHaveBeenCalled();
+  describe('smtp (mocked transport)', () => {
+    const saved = { ...env };
+    const PASS  = 'app-password-secret';
+    beforeEach(() => {
+      jest.resetModules();
+      mockCreateTransport.mockReset().mockReturnValue({ sendMail: transportSend });
+      transportSend.mockReset().mockResolvedValue({ messageId: 'x' });
+    });
+    afterAll(() => { Object.assign(env, saved); });
 
-    await smtpMailer.sendMail({ to: 'a@gmail.com', subject: 's', text: 't' });
-    await smtpMailer.sendMail({ to: 'b@gmail.com', subject: 's', text: 't' });
-    expect(createTransport).toHaveBeenCalledTimes(1);
-    expect(createTransport.mock.calls[0][0]).toMatchObject({ port: 587, secure: false });
-    expect(transportSend).toHaveBeenCalledTimes(2);
-    expect(transportSend.mock.calls[1][0]).toMatchObject({ to: 'b@gmail.com', subject: 's', text: 't' });
-  });
+    /** A fresh mailer with these settings (the transport is created once per process). */
+    async function smtp(settings: Partial<typeof env>) {
+      const fresh = await import('@/lib/env');
+      Object.assign(fresh.env, { SMTP_HOST: 'smtp.gmail.com', SMTP_USER: 'demo@gmail.com', SMTP_PASS: PASS, SMTP_FROM: 'SafePune <demo@gmail.com>' }, settings);
+      return (await import('@/lib/mailer')).smtpMailer;
+    }
 
-  test('smtp send failures reach the caller (auth.service turns them into EMAIL_FAILED)', async () => {
-    transportSend.mockRejectedValueOnce(new Error('550 mailbox unavailable'));
-    const { smtpMailer } = await import('@/lib/mailer');
-    await expect(smtpMailer.sendMail({ to: 'a@gmail.com', subject: 's', text: 't' })).rejects.toThrow('550');
+    test('587: one transport with STARTTLS required, sends with SMTP_FROM, logs nothing', async () => {
+      const mailer = await smtp({ SMTP_PORT: 587 });
+      const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      await mailer.sendMail({ to: 'a@gmail.com', subject: 's', text: 'Your SafePune code is 482913' });
+      await mailer.sendMail({ to: 'b@gmail.com', subject: 's', text: 't' });
+      expect(log).not.toHaveBeenCalled();
+      log.mockRestore();
+      expect(mockCreateTransport).toHaveBeenCalledTimes(1);
+      expect(mockCreateTransport.mock.calls[0][0]).toMatchObject({
+        host: 'smtp.gmail.com', port: 587, secure: false, requireTLS: true, auth: { user: 'demo@gmail.com', pass: PASS },
+      });
+      expect(transportSend).toHaveBeenCalledTimes(2);
+      expect(transportSend.mock.calls[1][0]).toEqual({ from: 'SafePune <demo@gmail.com>', to: 'b@gmail.com', subject: 's', text: 't' });
+    });
+
+    test('465 uses implicit TLS', async () => {
+      await (await smtp({ SMTP_PORT: 465 })).sendMail({ to: 'a@gmail.com', subject: 's', text: 't' });
+      expect(mockCreateTransport.mock.calls[0][0]).toMatchObject({ port: 465, secure: true, requireTLS: false });
+    });
+
+    test('a failure throws without the address, the login or the code', async () => {
+      const mailer = await smtp({ SMTP_PORT: 587 });
+      transportSend.mockRejectedValueOnce(Object.assign(
+        new Error(`535 bad login demo@gmail.com ${PASS} for <victim@gmail.com>`),
+        { code: 'EAUTH', responseCode: 535, command: 'RCPT TO:<victim@gmail.com>' },
+      ));
+      const err = await mailer.sendMail({ to: 'victim@gmail.com', subject: '482913', text: '482913' }).catch((e: Error) => e) as Error;
+      expect(err.message).toBe('SMTP send failed (code EAUTH, response 535, during RCPT)');
+      expect(`${err.stack}`).not.toMatch(/gmail\.com|482913|app-password/);
+    });
   });
 });

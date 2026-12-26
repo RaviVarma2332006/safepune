@@ -37,6 +37,10 @@ const jwtDuration = (fallback: string) =>
     .default(fallback)
     .transform((v) => v as JwtDuration);
 
+/** `NAME=` (empty, as in .env.example) counts as not set. */
+const emptyAsUnset = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), schema);
+
 // ── Schema definition ─────────────────────────────────────────────────────────
 /** Exported for tests (lib/__tests__); everything else uses `env`. */
 export const envSchema = z.object({
@@ -217,9 +221,22 @@ export const envSchema = z.object({
     .enum(['console', 'sns'])
     .optional(),
 
+  // ── Phone login codes ─────────────────────────────────────────────────────
+  // console: random code, handed to SMS_PROVIDER (printed in the API terminal)
+  // demo:    no SMS; only the 8 seeded numbers (lib/demo-login.ts) can sign in,
+  //          with the fixed code DEMO_OTP. NEVER on a real deployment.
+  // sms:     reserved for a real SMS provider; answers NOT_IMPLEMENTED
+  PHONE_OTP_MODE: emptyAsUnset(z.enum(['console', 'demo', 'sms']).default('console')),
+
+  // The fixed code of demo mode. No default on purpose: demo mode refuses to
+  // start until it is set.
+  DEMO_OTP: emptyAsUnset(
+    z.string().regex(/^\d{6}$/, { message: 'DEMO_OTP must be exactly 6 digits' }).optional(),
+  ),
+
   // ── Email (OTP delivery, lib/mailer.ts) ───────────────────────────────────
   // console: print the message in the API terminal (development)
-  // smtp:    send with nodemailer (install it: npm i nodemailer -w safepune-api)
+  // smtp:    send with nodemailer
   // Defaults to console outside production and smtp in production.
   EMAIL_PROVIDER: z
     .enum(['console', 'smtp'])
@@ -227,18 +244,22 @@ export const envSchema = z.object({
 
   // SMTP server for EMAIL_PROVIDER=smtp. Port 465 uses implicit TLS; any
   // other port (587 default) upgrades with STARTTLS. SMTP_USER and SMTP_PASS
-  // go together (both empty = no authentication).
-  SMTP_HOST: z.string().min(1).optional(),
-  SMTP_PORT: z
-    .string()
-    .default('587')
-    .transform(Number)
-    .pipe(z.number().int().min(1).max(65535)),
-  SMTP_USER: z.string().optional(),
-  SMTP_PASS: z.string().optional(),
+  // go together (both empty = no authentication). Missing values stop the
+  // start in production; elsewhere the API starts and email login answers
+  // EMAIL_NOT_CONFIGURED (see missingSmtpVars).
+  SMTP_HOST: emptyAsUnset(z.string().optional()),
+  SMTP_PORT: emptyAsUnset(
+    z
+      .string()
+      .default('587')
+      .transform(Number)
+      .pipe(z.number().int().min(1).max(65535)),
+  ),
+  SMTP_USER: emptyAsUnset(z.string().optional()),
+  SMTP_PASS: emptyAsUnset(z.string().optional()),
 
   // Sender address, e.g. "SafePune <no-reply@safepune.in>".
-  EMAIL_FROM: z.string().min(3).optional(),
+  SMTP_FROM: emptyAsUnset(z.string().min(3).optional()),
 })
   .superRefine((value, ctx) => {
     const prod = value.NODE_ENV === 'production';
@@ -257,19 +278,16 @@ export const envSchema = z.object({
       });
     }
     const emailProvider = value.EMAIL_PROVIDER ?? (prod ? 'smtp' : 'console');
-    if (emailProvider === 'smtp') {
-      if (!value.SMTP_HOST) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['SMTP_HOST'], message: 'required when EMAIL_PROVIDER=smtp' });
-      }
-      if (!value.EMAIL_FROM) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['EMAIL_FROM'], message: 'required when EMAIL_PROVIDER=smtp' });
+    if (prod && emailProvider === 'smtp') {
+      for (const name of missingSmtpVars(value)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [name], message: 'required when EMAIL_PROVIDER=smtp' });
       }
     }
-    if (Boolean(value.SMTP_USER) !== Boolean(value.SMTP_PASS)) {
+    if (value.PHONE_OTP_MODE === 'demo' && !value.DEMO_OTP) {
       ctx.addIssue({
         code:    z.ZodIssueCode.custom,
-        path:    [value.SMTP_USER ? 'SMTP_PASS' : 'SMTP_USER'],
-        message: 'SMTP_USER and SMTP_PASS must be set together',
+        path:    ['DEMO_OTP'],
+        message: 'must be set explicitly when PHONE_OTP_MODE=demo (6 digits, e.g. 123456)',
       });
     }
   })
@@ -279,6 +297,21 @@ export const envSchema = z.object({
     const emailProvider: EmailProvider = value.EMAIL_PROVIDER ?? (prod ? 'smtp' : 'console');
     return { ...value, SMS_PROVIDER: smsProvider, EMAIL_PROVIDER: emailProvider };
   });
+
+/**
+ * The SMTP variables that EMAIL_PROVIDER=smtp still needs; empty = complete.
+ * SMTP_USER and SMTP_PASS count as missing only when the other one is set.
+ */
+export function missingSmtpVars(
+  v: { SMTP_HOST?: string; SMTP_USER?: string; SMTP_PASS?: string; SMTP_FROM?: string },
+): string[] {
+  const missing: string[] = [];
+  if (!v.SMTP_HOST) missing.push('SMTP_HOST');
+  if (!v.SMTP_USER && v.SMTP_PASS) missing.push('SMTP_USER');
+  if (v.SMTP_USER && !v.SMTP_PASS) missing.push('SMTP_PASS');
+  if (!v.SMTP_FROM) missing.push('SMTP_FROM');
+  return missing;
+}
 
 export type SmsProvider = 'console' | 'sns';
 export type EmailProvider = 'console' | 'smtp';

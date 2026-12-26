@@ -37,6 +37,7 @@ import rateLimit from 'express-rate-limit';
 
 import { authenticate } from '@/middleware/auth.middleware';
 import {
+  loginOptions,
   requestOtp,
   verifyOtp,
   requestEmailOtp,
@@ -165,6 +166,12 @@ const googleLimiter = rateLimit({
 // ─────────────────────────────────────────────────────────────────────────────
 // ROUTES
 // ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * GET /api/v1/auth/login-options
+ * Public, static. How phone login works here (console, demo or sms).
+ */
+router.get('/login-options', loginOptions);
 
 /**
  * POST /api/v1/auth/request-otp

@@ -26,13 +26,14 @@
  */
 
 // ── Import env FIRST — exits if any required variable is missing ──────────────
-import { env } from '@/lib/env';
+import { env, missingSmtpVars } from '@/lib/env';
 
 // ── Remaining imports ─────────────────────────────────────────────────────────
 import http from 'http';
 import { db }     from '@/lib/db';
 import { redis }  from '@/lib/redis';
 import { createApp } from '@/app';
+import { logger } from '@/lib/logger';
 import { initSocketServer, closeSocketServer } from '@/lib/socket';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
@@ -77,6 +78,8 @@ async function start(): Promise<void> {
     });
   });
 
+  logLoginWarnings();
+
   // ── Step 6: Register graceful shutdown handlers ─────────────────────────
   const shutdown = createShutdownHandler(server);
   process.on('SIGTERM', () => shutdown('SIGTERM'));
@@ -93,6 +96,27 @@ async function start(): Promise<void> {
     console.error('Uncaught exception — exiting:', err);
     process.exit(1);
   });
+}
+
+// ── Login configuration warnings ──────────────────────────────────────────────
+
+function logLoginWarnings(): void {
+  if (env.PHONE_OTP_MODE === 'demo') {
+    logger.warn(
+      { phoneOtpMode: 'demo', env: env.NODE_ENV },
+      'DEMO LOGIN IS ON (PHONE_OTP_MODE=demo): anyone can sign in as the 8 seeded users, admins included, '
+      + 'with the fixed code. Never use this on a real deployment.',
+    );
+  }
+  if (env.PHONE_OTP_MODE === 'sms') {
+    logger.warn('PHONE_OTP_MODE=sms is not implemented: phone login answers NOT_IMPLEMENTED');
+  }
+  if (env.EMAIL_PROVIDER === 'smtp') {
+    const missing = missingSmtpVars(env);
+    if (missing.length > 0) {
+      logger.warn({ missing }, 'EMAIL_PROVIDER=smtp but SMTP settings are missing: email login answers EMAIL_NOT_CONFIGURED');
+    }
+  }
 }
 
 // ── Startup failure ───────────────────────────────────────────────────────────

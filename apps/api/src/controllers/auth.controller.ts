@@ -192,6 +192,22 @@ function clearAuthCookies(res: Response): void {
   res.clearCookie(REFRESH_COOKIE_NAME, { ...baseCookieOptions(), path: '/api/v1/auth' });
 }
 
+/**
+ * GET /api/v1/auth/login-options — how phone login works on this server, so
+ * the login page can show the demo note. Same answer for everybody.
+ *
+ * `{ phone_otp_mode, demo_otp, demo_phones }`; demo_otp is null and
+ * demo_phones empty unless PHONE_OTP_MODE=demo.
+ */
+export function loginOptions(_req: Request, res: Response): void {
+  const { phoneOtpMode, demoOtp, demoPhones } = authService.getLoginOptions();
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json({
+    success: true,
+    data: { phone_otp_mode: phoneOtpMode, demo_otp: demoOtp, demo_phones: demoPhones },
+  });
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 3 — POST /api/v1/auth/request-otp
 // ─────────────────────────────────────────────────────────────────────────────
@@ -209,6 +225,8 @@ function clearAuthCookies(res: Response): void {
  *   429 RATE_LIMITED  — 5 OTP requests/hour already used
  *   503 SMS_FAILED    — SNS delivery failed
  *   403 ACCOUNT_SUSPENDED
+ *   403 SMS_NOT_ENABLED — PHONE_OTP_MODE=demo and not a seeded demo number
+ *   501 NOT_IMPLEMENTED — PHONE_OTP_MODE=sms
  *
  * @example
  * curl -X POST /api/v1/auth/request-otp -d '{"phone":"+919876543210"}'

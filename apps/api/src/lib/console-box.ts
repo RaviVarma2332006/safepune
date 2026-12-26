@@ -42,7 +42,7 @@ function wrap(text: string): string[] {
 
 /** The code in an OTP message. The wording is matched so that the coordinates in an SOS message never count. */
 function otpIn(text: string): string | null {
-  return /verification code is (\d{6})\b/.exec(text)?.[1] ?? null;
+  return /(?:verification|SafePune) code is (\d{6})\b/.exec(text)?.[1] ?? null;
 }
 
 export function formatConsoleBox({ title, fields, text }: ConsoleMessage, color = !process.env.NO_COLOR): string {

@@ -486,6 +486,20 @@ export function isApiError(error: unknown, code: string): boolean {
   return apiCode === code;
 }
 
+/**
+ * Friendly text for the "a code could not be sent" errors, shared by the login
+ * page and the profile. By code, because in production the API replaces every
+ * 5xx message with a generic one. Null = not one of these errors.
+ */
+export function getCodeSendError(error: unknown): string | null {
+  if (isApiError(error, 'EMAIL_NOT_CONFIGURED')) return "Email codes aren't set up on this server yet.";
+  if (isApiError(error, 'EMAIL_FAILED'))    return "We couldn't send the email. Check the address and try again in a minute.";
+  if (isApiError(error, 'SMS_FAILED'))      return "We couldn't send the SMS. Please try again in a minute.";
+  if (isApiError(error, 'SMS_NOT_ENABLED')) return "SMS isn't enabled in this demo, use email instead.";
+  if (isApiError(error, 'NOT_IMPLEMENTED')) return "Sign-in by SMS isn't available yet, use email instead.";
+  return null;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 8 — NAMED EXPORT
 // ─────────────────────────────────────────────────────────────────────────────

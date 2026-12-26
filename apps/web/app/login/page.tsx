@@ -11,6 +11,10 @@
  *   POST /api/v1/auth/request-otp. A 60-second resend
  *   cooldown is enforced client-side after each successful send.
  *
+ *   When the API runs with PHONE_OTP_MODE=demo (GET /auth/login-options), a
+ *   note shows the fixed code and the seeded numbers it works for. Other
+ *   numbers get SMS_NOT_ENABLED: "use email instead".
+ *
  * STEP 1 — EMAIL ENTRY:
  *   An email input (trimmed + lowercased). POST /api/v1/auth/request-email-otp.
  *   The API answers the same whether or not the address has an account.
@@ -60,14 +64,16 @@ import React, {
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
+  apiGet,
   apiPost,
+  getCodeSendError,
   getApiErrorMessage,
   getApiFieldErrors,
   isApiError,
 } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/auth-store';
 import type { AuthUser } from '@/stores/auth-store';
-import type { RequestOtpResponse, VerifyOtpResponse } from '@/types/api.types';
+import type { LoginOptionsResponse, RequestOtpResponse, VerifyOtpResponse } from '@/types/api.types';
 import { safeReturnTo } from '@/lib/auth-session';
 import { cssColor, withAlpha } from '@/lib/theme';
 
@@ -196,15 +202,38 @@ function ErrorBanner({ message }: { message: string }) {
   );
 }
 
+/** "+919900000006" → "99000 00006", as typed after the +91 prefix. */
+function shortPhone(e164: string): string {
+  return e164.replace(/^\+91(\d{5})(\d{5})$/, '$1 $2');
+}
+
+/** Demo mode only: which code works for which numbers. */
+function DemoNote({ code, phones }: { code: string; phones: string[] }) {
+  return (
+    <p
+      data-testid="demo-login-note"
+      className="rounded-xl border border-line/10 bg-overlay/[0.04] px-4 py-3 text-xs text-ink-300 leading-relaxed"
+    >
+      Demo: no SMS is sent. The code is{' '}
+      <span className="font-mono font-semibold text-ink-100">{code}</span> for the demo numbers{' '}
+      <span className="font-mono">{shortPhone(phones[0])}</span> to{' '}
+      <span className="font-mono">{shortPhone(phones[phones.length - 1])}</span>. With any other
+      number, use email instead.
+    </p>
+  );
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // SECTION 4 — PHONE STEP
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface PhoneStepProps {
+  /** Set only when the API runs in demo mode. */
+  demoNote:  React.ReactNode;
   onSuccess: (phone: string) => void;
 }
 
-function PhoneStep({ onSuccess }: PhoneStepProps) {
+function PhoneStep({ demoNote, onSuccess }: PhoneStepProps) {
   const [phone,   setPhone]   = useState('');
   const [error,   setError]   = useState('');
   const [loading, setLoading] = useState(false);
@@ -237,7 +266,7 @@ function PhoneStep({ onSuccess }: PhoneStepProps) {
       } else if (isApiError(err, 'ACCOUNT_SUSPENDED')) {
         setError('This account has been suspended. Contact support if you believe this is an error.');
       } else {
-        setError(getApiErrorMessage(err));
+        setError(getCodeSendError(err) ?? getApiErrorMessage(err));
       }
     } finally {
       setLoading(false);
@@ -295,10 +324,12 @@ function PhoneStep({ onSuccess }: PhoneStepProps) {
         Send OTP
       </PrimaryButton>
 
-      <p className="text-xs text-center text-ink-600 leading-relaxed">
-        A 6-digit code will be sent to this number via SMS.
-        Standard messaging rates may apply.
-      </p>
+      {demoNote ?? (
+        <p className="text-xs text-center text-ink-600 leading-relaxed">
+          A 6-digit code will be sent to this number via SMS.
+          Standard messaging rates may apply.
+        </p>
+      )}
     </form>
   );
 }
@@ -340,7 +371,7 @@ function EmailStep({ onSuccess }: { onSuccess: (email: string) => void }) {
       } else if (isApiError(err, 'VALIDATION_ERROR')) {
         setError(getApiFieldErrors(err).email ?? 'Enter a valid email address.');
       } else {
-        setError(getApiErrorMessage(err));
+        setError(getCodeSendError(err) ?? getApiErrorMessage(err));
       }
     } finally {
       setLoading(false);
@@ -399,11 +430,13 @@ function EmailStep({ onSuccess }: { onSuccess: (email: string) => void }) {
 
 interface OtpStepProps {
   target:      OtpTarget;
+  /** Phone login in demo mode: shown instead of "check the SMS". */
+  demoNote:    React.ReactNode;
   onSuccess:   (user: AuthUser, isNewUser: boolean) => void;
   onChangeTarget: () => void;
 }
 
-function OtpStep({ target, onSuccess, onChangeTarget }: OtpStepProps) {
+function OtpStep({ target, demoNote, onSuccess, onChangeTarget }: OtpStepProps) {
   const ch = CHANNEL[target.channel];
   const [digits,    setDigits]    = useState<string[]>(Array(OTP_LENGTH).fill(''));
   const [error,     setError]     = useState('');
@@ -452,11 +485,11 @@ function OtpStep({ target, onSuccess, onChangeTarget }: OtpStepProps) {
       if (isApiError(err, 'OTP_EXPIRED')) {
         setError('This OTP has expired. Request a new one below.');
       } else if (isApiError(err, 'INVALID_OTP')) {
-        setError(`Incorrect code. Check the ${ch.where} and try again.`);
+        setError(demoNote ? 'Incorrect code. Use the demo code shown below.' : `Incorrect code. Check the ${ch.where} and try again.`);
       } else if (isApiError(err, 'TOO_MANY_ATTEMPTS')) {
         setError(`Too many incorrect attempts. This ${ch.lockedAs} is locked for 15 minutes.`);
       } else {
-        setError(getApiErrorMessage(err));
+        setError(getCodeSendError(err) ?? getApiErrorMessage(err));
       }
     } finally {
       setLoading(false);
@@ -540,7 +573,7 @@ function OtpStep({ target, onSuccess, onChangeTarget }: OtpStepProps) {
       if (isApiError(err, 'RATE_LIMITED')) {
         setError('Too many codes requested. Please wait an hour before trying again.');
       } else {
-        setError(getApiErrorMessage(err));
+        setError(getCodeSendError(err) ?? getApiErrorMessage(err));
       }
     } finally {
       setResending(false);
@@ -592,6 +625,8 @@ function OtpStep({ target, onSuccess, onChangeTarget }: OtpStepProps) {
           </p>
         )}
       </div>
+
+      {demoNote}
 
       {/* Loading indicator while verifying */}
       {loading && (
@@ -762,6 +797,22 @@ function LoginPageContent() {
   const [channel,      setChannel]      = useState<Channel>('phone');
   const [target,       setTarget]       = useState<OtpTarget>({ channel: 'phone', value: '' });
   const [globalError,  setGlobalError]  = useState('');
+  const [options,      setOptions]      = useState<LoginOptionsResponse | null>(null);
+
+  // Demo mode is decided by the API. If this request fails the page simply
+  // shows no demo note; signing in works the same.
+  useEffect(() => {
+    let active = true;
+    apiGet<LoginOptionsResponse>('/auth/login-options')
+      .then((o) => { if (active) setOptions(o); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  const demoNote = options?.demoOtp && options.demoPhones.length > 0
+    ? <DemoNote code={options.demoOtp} phones={options.demoPhones} />
+    : null;
+  const demoTarget = demoNote !== null && target.channel === 'phone';
 
   // If already authenticated, skip login
   useEffect(() => {
@@ -854,7 +905,7 @@ function LoginPageContent() {
                   ? (channel === 'phone' ? 'Sign in with your Indian mobile number' : 'Sign in with your email address')
                   : (
                     <>
-                      We sent a 6-digit code to{' '}
+                      {demoTarget ? 'Enter the demo code for' : 'We sent a 6-digit code to'}{' '}
                       <span className="text-ink-300 font-mono break-all">{target.value}</span>
                     </>
                   )}
@@ -896,7 +947,7 @@ function LoginPageContent() {
 
                 <div role="tabpanel" id="login-panel" aria-labelledby={`tab-${channel}`}>
                   {channel === 'phone'
-                    ? <PhoneStep onSuccess={(value) => handleCodeSent({ channel: 'phone', value })} />
+                    ? <PhoneStep demoNote={demoNote} onSuccess={(value) => handleCodeSent({ channel: 'phone', value })} />
                     : <EmailStep onSuccess={(value) => handleCodeSent({ channel: 'email', value })} />}
                 </div>
 
@@ -920,6 +971,7 @@ function LoginPageContent() {
             ) : (
               <OtpStep
                 target={target}
+                demoNote={demoTarget ? demoNote : null}
                 onSuccess={handleOtpSuccess}
                 onChangeTarget={() => {
                   setChannel(target.channel);

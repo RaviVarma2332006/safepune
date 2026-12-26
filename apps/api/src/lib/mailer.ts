@@ -2,8 +2,8 @@
  * SafePune — email sender
  * ========================
  * `mailer.sendMail({ to, subject, text })` resolves when the message is handed
- * to the provider and throws on failure (auth.service wraps it in
- * OtpSendFailedError).
+ * to the provider and throws on failure (auth.service turns that into the
+ * typed error EMAIL_FAILED).
  *
  * Provider is chosen by env EMAIL_PROVIDER (see lib/env.ts):
  *   console — prints the message in a boxed block in the API terminal, like
@@ -11,10 +11,11 @@
  *             in production by env.ts.
  *   smtp    — nodemailer over SMTP_HOST:SMTP_PORT (465 = implicit TLS, else
  *             STARTTLS), auth with SMTP_USER/SMTP_PASS when set, From
- *             EMAIL_FROM. nodemailer is loaded on the first send, so
- *             development and the tests never need it installed; install it
- *             where smtp is used: `npm i nodemailer -w safepune-api`.
+ *             SMTP_FROM. Nothing about the message is logged: no code, no
+ *             address, no credentials.
  */
+
+import nodemailer, { type Transporter } from 'nodemailer';
 
 import { printConsoleBox } from '@/lib/console-box';
 import { env } from '@/lib/env';
@@ -43,56 +44,55 @@ export const consoleMailer: MailSender = {
 
 // ── smtp provider ────────────────────────────────────────────────────────────
 
-/** The part of nodemailer this file uses. */
-interface Transport {
-  sendMail(message: { from: string; to: string; subject: string; text: string }): Promise<unknown>;
-}
-interface NodemailerLike {
-  createTransport(options: {
-    host:   string;
-    port:   number;
-    secure: boolean;
-    auth?:  { user: string; pass: string };
-  }): Transport;
-}
+/** Below the web client's 15 s request timeout, so the user sees EMAIL_FAILED. */
+const SMTP_TIMEOUT_MS = 8_000;
 
-function isNodemailer(mod: unknown): mod is NodemailerLike {
-  return typeof (mod as { createTransport?: unknown } | null)?.createTransport === 'function';
-}
-
-// A variable, not a string literal: TypeScript must not need nodemailer's
-// types to compile, and nothing loads it unless EMAIL_PROVIDER=smtp.
-const NODEMAILER = 'nodemailer';
-let transportPromise: Promise<Transport> | null = null;
-
-async function loadTransport(): Promise<Transport> {
-  let mod: unknown;
-  try {
-    mod = await import(NODEMAILER);
-  } catch {
-    throw new Error('EMAIL_PROVIDER=smtp needs nodemailer: run `npm i nodemailer -w safepune-api`');
+/**
+ * An SMTP failure that is safe to log. The original message is dropped on
+ * purpose: servers quote the recipient's address (and the login) in it.
+ */
+export class MailSendError extends Error {
+  constructor(cause: unknown) {
+    const e = (cause ?? {}) as { code?: unknown; responseCode?: unknown; command?: unknown };
+    const parts = [
+      typeof e.code === 'string'         ? `code ${e.code}` : null,
+      typeof e.responseCode === 'number' ? `response ${e.responseCode}` : null,
+      // First word only: the rest of the command can hold an address.
+      typeof e.command === 'string'      ? `during ${e.command.split(/[\s:]/)[0]}` : null,
+    ].filter(Boolean);
+    super(`SMTP send failed (${parts.join(', ') || 'no details'})`);
+    this.name = 'MailSendError';
   }
-  // CommonJS interop: the API may sit on the namespace or on its default.
-  const api = isNodemailer(mod) ? mod : (mod as { default?: unknown }).default;
-  if (!isNodemailer(api)) throw new Error('nodemailer did not load as expected');
+}
 
-  return api.createTransport({
-    host:   env.SMTP_HOST ?? '',
-    port:   env.SMTP_PORT,
-    secure: env.SMTP_PORT === 465,
-    ...(env.SMTP_USER && env.SMTP_PASS ? { auth: { user: env.SMTP_USER, pass: env.SMTP_PASS } } : {}),
-  });
+let transport: Transporter | null = null;
+
+function getTransport(): Transporter {
+  if (!transport) {
+    const secure = env.SMTP_PORT === 465;
+    const auth   = env.SMTP_USER && env.SMTP_PASS ? { user: env.SMTP_USER, pass: env.SMTP_PASS } : undefined;
+    transport = nodemailer.createTransport({
+      host: env.SMTP_HOST,
+      port: env.SMTP_PORT,
+      secure,
+      // Never send the password over a connection that failed to upgrade to TLS.
+      requireTLS:        !secure && auth !== undefined,
+      connectionTimeout: SMTP_TIMEOUT_MS,
+      greetingTimeout:   SMTP_TIMEOUT_MS,
+      socketTimeout:     SMTP_TIMEOUT_MS,
+      ...(auth ? { auth } : {}),
+    });
+  }
+  return transport;
 }
 
 export const smtpMailer: MailSender = {
   async sendMail({ to, subject, text }) {
-    if (!transportPromise) {
-      transportPromise = loadTransport();
-      // A failed load is retried on the next send instead of being cached.
-      transportPromise.catch(() => { transportPromise = null; });
+    try {
+      await getTransport().sendMail({ from: env.SMTP_FROM, to, subject, text });
+    } catch (err) {
+      throw new MailSendError(err);
     }
-    const transport = await transportPromise;
-    await transport.sendMail({ from: env.EMAIL_FROM ?? '', to, subject, text });
   },
 };
 

@@ -75,18 +75,22 @@ run('email OTP login (Postgres + Redis)', () => {
     await db.closePool();
   });
 
-  test('request: mails a 6-digit code, stores only its hash under a hashed key, valid 5 min', async () => {
+  test('request: mails a 6-digit code, stores only its hash under a hashed key, valid 10 min', async () => {
     const email = address('request');
     const code  = await requestCode(email);
-    expect(sendMail.mock.calls[0][0]).toMatchObject({ to: email, subject: expect.stringContaining(code) });
+    expect(sendMail.mock.calls[0][0]).toMatchObject({
+      to:      email,
+      subject: expect.stringContaining(code),
+      text:    `Your SafePune code is ${code}, valid for 10 minutes. This is a demo app.`,
+    });
 
     const [otpKey] = keysFor(email);
     const stored = await redis.get<string>(otpKey);
     expect(stored).toMatch(/^[a-f0-9]{64}$/);
     expect(stored).not.toContain(code);
     const ttl = await redis.ttl(otpKey);
-    expect(ttl).toBeGreaterThan(290);
-    expect(ttl).toBeLessThanOrEqual(300);
+    expect(ttl).toBeGreaterThan(590);
+    expect(ttl).toBeLessThanOrEqual(600);
     // No Redis key name contains the address itself.
     expect(await redis.client.keys(`*${email}*`)).toHaveLength(0);
   });
@@ -143,7 +147,7 @@ run('email OTP login (Postgres + Redis)', () => {
   test('expired (TTL elapsed) or never requested → OTP_EXPIRED', async () => {
     const email = address('expired');
     const code  = await requestCode(email);
-    await redis.del(keysFor(email)[0]);                    // what the 5-minute TTL does
+    await redis.del(keysFor(email)[0]);                    // what the 10-minute TTL does
     await expect(authService.verifyEmailOtp(email, code)).rejects.toMatchObject({ code: 'OTP_EXPIRED', status: 410 });
     await expect(authService.verifyEmailOtp(address('never'), '123456')).rejects.toBeInstanceOf(OtpExpiredError);
   });
