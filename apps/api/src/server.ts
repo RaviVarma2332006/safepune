@@ -104,7 +104,7 @@ function logLoginWarnings(): void {
   if (env.PHONE_OTP_MODE === 'demo') {
     logger.warn(
       { phoneOtpMode: 'demo', env: env.NODE_ENV },
-      'DEMO LOGIN IS ON (PHONE_OTP_MODE=demo): anyone can sign in as the 8 seeded users, admins included, '
+      'DEMO LOGIN IS ON (PHONE_OTP_MODE=demo): anyone can sign in as the seeded ordinary users '
       + 'with the fixed code. Never use this on a real deployment.',
     );
   }

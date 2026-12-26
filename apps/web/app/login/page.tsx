@@ -12,7 +12,7 @@
  *   cooldown is enforced client-side after each successful send.
  *
  *   When the API runs with PHONE_OTP_MODE=demo (GET /auth/login-options), a
- *   note shows the fixed code and the seeded numbers it works for. Other
+ *   note shows the fixed code and the numbers it works for. Other
  *   numbers get SMS_NOT_ENABLED: "use email instead".
  *
  * STEP 1 — EMAIL ENTRY:
@@ -215,10 +215,14 @@ function DemoNote({ code, phones }: { code: string; phones: string[] }) {
       className="rounded-xl border border-line/10 bg-overlay/[0.04] px-4 py-3 text-xs text-ink-300 leading-relaxed"
     >
       Demo: no SMS is sent. The code is{' '}
-      <span className="font-mono font-semibold text-ink-100">{code}</span> for the demo numbers{' '}
-      <span className="font-mono">{shortPhone(phones[0])}</span> to{' '}
-      <span className="font-mono">{shortPhone(phones[phones.length - 1])}</span>. With any other
-      number, use email instead.
+      <span className="font-mono font-semibold text-ink-100">{code}</span> for{' '}
+      {phones.map((phone, i) => (
+        <React.Fragment key={phone}>
+          {i > 0 && (i === phones.length - 1 ? ' or ' : ', ')}
+          <span className="font-mono whitespace-nowrap">{shortPhone(phone)}</span>
+        </React.Fragment>
+      ))}
+      . With any other number, use email instead.
     </p>
   );
 }

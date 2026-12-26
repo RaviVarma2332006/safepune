@@ -95,12 +95,12 @@ An email login with a new address creates an email-only account (no phone). A ph
 | Mode | What happens |
 |---|---|
 | `console` (default) | A random code for any number, printed in the API terminal |
-| `demo` | No SMS. Only the 8 numbers above can sign in, with the fixed code `DEMO_OTP`, which the login page shows. Any other number gets `SMS_NOT_ENABLED` and is told to use email |
+| `demo` | No SMS. Only the seeded accounts with the role `user` can sign in (Ananya, Kavita and Sneha above), with the fixed code `DEMO_OTP`, which the login page shows. Every other number, including the admin and other staff accounts, gets `SMS_NOT_ENABLED` and is told to use email |
 | `sms` | Reserved for a real SMS provider, not implemented: phone login answers `NOT_IMPLEMENTED` |
 
-For demo mode set `PHONE_OTP_MODE=demo` and `DEMO_OTP=123456` (any 6 digits) in `apps/api/.env`. The API refuses to start in demo mode without `DEMO_OTP`, and logs a warning when demo mode is on. The fixed code never works for an email address or another number. Rate limits are the same in every mode, so visitors who share one demo number also share its 5 codes per hour.
+For demo mode set `PHONE_OTP_MODE=demo` and `DEMO_OTP=123456` (any 6 digits) in `apps/api/.env`. The API refuses to start in demo mode without `DEMO_OTP`, and logs a warning when demo mode is on. The role is read from the database on every request. The fixed code never works for an email address. Rate limits are the same in every mode, so visitors who share one demo number also share its 5 codes per hour.
 
-**WARNING: never enable demo mode on a real deployment. Everyone who opens the login page can sign in as the seeded users, including the super admin and city admin accounts, and admin accounts can see where every person with an active SOS alert is.**
+**WARNING: never enable demo mode on a real deployment. Everyone who opens the login page can sign in to the demo accounts, and sees whatever other visitors did there: contacts, reports and SOS alerts.**
 
 ### Real emails: `EMAIL_PROVIDER=smtp`
 
@@ -144,7 +144,7 @@ Every variable is listed with a comment in [apps/api/.env.example](apps/api/.env
 | `JWT_SECRET` | api | Token signing secret, at least 32 characters |
 | `CORS_ORIGINS` | api | Allowed web origins (`http://localhost:3000`) |
 | `SMS_PROVIDER` | api | `console` in development, `sns` in production |
-| `PHONE_OTP_MODE`, `DEMO_OTP` | api | Phone login: `console` (default), `demo` (fixed code for the seeded numbers, **never on a real deployment**) or `sms` (not implemented) |
+| `PHONE_OTP_MODE`, `DEMO_OTP` | api | Phone login: `console` (default), `demo` (fixed code for the seeded ordinary users, **never on a real deployment**) or `sms` (not implemented) |
 | `EMAIL_PROVIDER` | api | `console` in development, `smtp` in production (refuses `console` there) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | api | SMTP server and sender for `EMAIL_PROVIDER=smtp` |
 | `ROUTING_PROVIDER` | api | `osm` (public Valhalla, default) or `google` (Routes API, needs billing) |

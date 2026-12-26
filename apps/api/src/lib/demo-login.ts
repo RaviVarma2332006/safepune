@@ -1,19 +1,18 @@
 /**
  * SafePune — demo phone login (PHONE_OTP_MODE=demo)
  * ===================================================
- * The only numbers that may sign in with the fixed code DEMO_OTP: the 8 users
- * of database/seeds/01_users.sql. Some of them are admins, so demo mode must
- * never run on a deployment that holds real users' data.
- *
- * scripts/demo-reset.js has the same list: change both together.
+ * Who may use the fixed code DEMO_OTP is read from the database on every
+ * request (userRepository.findDemoPhones): seeded, active accounts whose role
+ * is plain "user". No list of numbers here, so an account that becomes an
+ * admin loses the demo login at once.
  */
 
-export const DEMO_PHONES: readonly string[] = [
-  '+919900000001', '+919900000002', '+919900000003', '+919900000004',
-  '+919900000005', '+919900000006', '+919900000007', '+919900000008',
-];
+/**
+ * The seeds give their users ids that start like this
+ * (database/seeds/01_users.sql). Accounts created by the app get random
+ * version 4 ids, which never can, so a real user's number is never a demo number.
+ */
+export const SEED_USER_ID_PREFIX = '00000000-0000-0000-0000-';
 
-/** Exact match on the E.164 number; anything else is not a demo number. */
-export function isDemoPhone(phone: string): boolean {
-  return DEMO_PHONES.includes(phone);
-}
+/** Ananya Nair: listed first on the login page. Order only, grants nothing. */
+export const FIRST_DEMO_PHONE = '+919900000006';

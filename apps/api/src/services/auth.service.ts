@@ -27,11 +27,12 @@
  * concurrent verifications of one code can't both succeed.
  *
  * PHONE_OTP_MODE (lib/env.ts) decides how phone codes work: console (random
- * code through lib/sns), demo (no SMS; only the seeded numbers, with the fixed
- * code DEMO_OTP) or sms (NOT_IMPLEMENTED). The mode changes only which code is
+ * code through lib/sns), demo (no SMS; only seeded accounts with the plain
+ * "user" role, checked in the database each time, with the fixed code DEMO_OTP) or sms (NOT_IMPLEMENTED). The mode changes only which code is
  * stored and who may ask for one: cooldown, hourly limit, lockout and single
  * use are the same in every mode. Emails always get a random code that is
- * never equal to DEMO_OTP.
+ * never equal to DEMO_OTP, and redeemOtp refuses
+ * DEMO_OTP for an email whatever is stored.
  *
  * NO ACCOUNT ENUMERATION (email): request-email-otp does not look the address
  * up at all; its answers (sent / cooldown / hourly limit) depend only on the
@@ -79,7 +80,6 @@ import { db } from '@/lib/db';
 import { redis } from '@/lib/redis';
 import { jwt, AuthTokenError } from '@/lib/jwt';
 import { env, missingSmtpVars } from '@/lib/env';
-import { DEMO_PHONES, isDemoPhone } from '@/lib/demo-login';
 import { sns } from '@/lib/sns';
 import { mailer } from '@/lib/mailer';
 import { authLogger } from '@/lib/logger';
@@ -161,7 +161,10 @@ export class EmailNotConfiguredError extends AuthServiceError {
   }
 }
 
-/** PHONE_OTP_MODE=demo and the number is not one of the seeded demo numbers. */
+/**
+ * PHONE_OTP_MODE=demo and the number may not use the demo login. The same
+ * answer for an unknown number, a real user's and an admin's.
+ */
 export class SmsNotEnabledError extends AuthServiceError {
   constructor() {
     super("SMS isn't enabled in this demo, use email instead.", 'SMS_NOT_ENABLED', 403);
@@ -536,7 +539,10 @@ async function redeemOtp(keys: OtpKeys, otp: string, log: Record<string, unknown
   if (!storedHash) throw new OtpExpiredError();
 
   const submittedHash = hashOtp(otp);
-  if (submittedHash !== storedHash) {
+  // The published demo code never opens an email account, even if a random code
+  // issued before demo mode was switched on happens to be the same.
+  const demoCodeForEmail = env.PHONE_OTP_MODE === 'demo' && keys.target === 'email' && otp === env.DEMO_OTP;
+  if (submittedHash !== storedHash || demoCodeForEmail) {
     // incr() sets the TTL on the first wrong attempt: a fixed 15-min window.
     const newAttempts = await redis.incr(keys.attempts, OTP_ATTEMPTS_TTL_SECONDS);
     authLogger.warn({ ...log, attempts: newAttempts }, 'OTP verification failed — incorrect code');
@@ -557,23 +563,26 @@ async function redeemOtp(keys: OtpKeys, otp: string, log: Record<string, unknown
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Who may use phone login in the current PHONE_OTP_MODE. Runs before any
- * account lookup, for requesting and for verifying a code.
+ * Who may use phone login in the current PHONE_OTP_MODE. Runs first, for
+ * requesting and for verifying a code. In demo mode every number costs the
+ * same single query, so neither the answer nor its timing tells whether a
+ * refused number has an account.
  *
- * @returns the fixed code for a seeded number in demo mode, else undefined
+ * @returns the fixed code for an allowed number in demo mode, else undefined
  * @throws SmsNotEnabledError | SmsNotImplementedError
  */
-function checkPhoneMode(phone: string): string | undefined {
+async function checkPhoneMode(phone: string): Promise<string | undefined> {
   if (env.PHONE_OTP_MODE === 'sms') throw new SmsNotImplementedError();
   if (env.PHONE_OTP_MODE !== 'demo') return undefined;
   // env.ts guarantees DEMO_OTP in demo mode; without it nobody gets in.
-  if (!isDemoPhone(phone) || !env.DEMO_OTP) throw new SmsNotEnabledError();
+  const allowed = await userRepository.findDemoPhones();
+  if (!allowed.includes(phone) || !env.DEMO_OTP) throw new SmsNotEnabledError();
   return env.DEMO_OTP;
 }
 
 /**
  * Generate and send a 6-digit OTP to a phone number via SMS. In demo mode
- * nothing is sent: the fixed code is stored for the seeded number instead.
+ * nothing is sent: the fixed code is stored for the demo number instead.
  *
  * Rate limiting: max 5 SMS sends per phone per hour (Redis counter,
  * `otp:requests:{phone}`). This is the primary defence against SMS toll
@@ -586,7 +595,7 @@ function checkPhoneMode(phone: string): string | undefined {
  * @param context Optional IP/User-Agent for logging
  * @returns       `{ expiresIn, retryAfter }` — both in seconds
  *
- * @throws SmsNotEnabledError    in demo mode, for a number that isn't seeded
+ * @throws SmsNotEnabledError    in demo mode, unless a seeded plain user
  * @throws SmsNotImplementedError in sms mode
  * @throws AccountSuspendedError if the account exists and is suspended
  * @throws OtpCooldownError      if an OTP was sent less than 60 s ago
@@ -597,7 +606,7 @@ async function requestOtp(
   phone: string,
   context: AuthContext = {},
 ): Promise<{ expiresIn: number; retryAfter: number }> {
-  const demoOtp = checkPhoneMode(phone);
+  const demoOtp = await checkPhoneMode(phone);
 
   // ── Block suspended accounts before sending any SMS ──────────────────────
   const existingUser = await userRepository.findByPhone(phone);
@@ -640,7 +649,7 @@ async function verifyOtp(
   otp: string,
   context: AuthContext = {},
 ): Promise<VerifyOtpResult> {
-  checkPhoneMode(phone);
+  const demoOtp = await checkPhoneMode(phone);
   await redeemOtp(phoneKeys(phone), otp, { phone, ip: context.ip });
 
   // ── Find or create the user ──────────────────────────────────────────────
@@ -658,6 +667,9 @@ async function verifyOtp(
 
     authLogger.info({ userId: user.id, phone }, 'New user account created via OTP');
   }
+
+  // The role may have changed since the check above: no demo session for staff.
+  if (demoOtp && user.role !== UserRole.User) throw new SmsNotEnabledError();
 
   return completeOtpLogin(user, isNewUser, context, { phone });
 }
@@ -782,12 +794,12 @@ async function verifyEmailOtp(
  * What the login page needs to know about phone login. The demo code is public
  * by design (the page prints it), and only present in demo mode.
  */
-function getLoginOptions(): { phoneOtpMode: string; demoOtp: string | null; demoPhones: readonly string[] } {
+async function getLoginOptions(): Promise<{ phoneOtpMode: string; demoOtp: string | null; demoPhones: string[] }> {
   const demo = env.PHONE_OTP_MODE === 'demo';
   return {
     phoneOtpMode: env.PHONE_OTP_MODE,
     demoOtp:      demo ? env.DEMO_OTP ?? null : null,
-    demoPhones:   demo ? DEMO_PHONES : [],
+    demoPhones:   demo ? await userRepository.findDemoPhones() : [],
   };
 }
 

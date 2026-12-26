@@ -199,8 +199,8 @@ function clearAuthCookies(res: Response): void {
  * `{ phone_otp_mode, demo_otp, demo_phones }`; demo_otp is null and
  * demo_phones empty unless PHONE_OTP_MODE=demo.
  */
-export function loginOptions(_req: Request, res: Response): void {
-  const { phoneOtpMode, demoOtp, demoPhones } = authService.getLoginOptions();
+export async function loginOptions(_req: Request, res: Response): Promise<void> {
+  const { phoneOtpMode, demoOtp, demoPhones } = await authService.getLoginOptions();
   res.setHeader('Cache-Control', 'no-store');
   res.status(200).json({
     success: true,
@@ -225,7 +225,7 @@ export function loginOptions(_req: Request, res: Response): void {
  *   429 RATE_LIMITED  — 5 OTP requests/hour already used
  *   503 SMS_FAILED    — SNS delivery failed
  *   403 ACCOUNT_SUSPENDED
- *   403 SMS_NOT_ENABLED — PHONE_OTP_MODE=demo and not a seeded demo number
+ *   403 SMS_NOT_ENABLED — PHONE_OTP_MODE=demo and not a demo number (unknown, admin…)
  *   501 NOT_IMPLEMENTED — PHONE_OTP_MODE=sms
  *
  * @example

@@ -4,6 +4,11 @@
  * (smtp with nodemailer mocked: nothing is ever sent).
  */
 
+import { readFileSync } from 'fs';
+import { join } from 'path';
+
+import { parse as parseDotenv } from 'dotenv';
+
 import { emailSchema, RequestEmailOtpSchema, UpdateUserSchema, VerifyEmailOtpSchema } from '@/schemas/user.schema';
 import { env, envSchema, missingSmtpVars } from '@/lib/env';
 
@@ -97,6 +102,16 @@ describe('EMAIL_PROVIDER env rules', () => {
     const r = envSchema.safeParse({ ...base, EMAIL_PROVIDER: 'smtp', SMTP_HOST: '', SMTP_PORT: '', SMTP_USER: 'me', SMTP_PASS: '', SMTP_FROM: '' });
     expect(r.success && missingSmtpVars(r.data)).toEqual(['SMTP_HOST', 'SMTP_PASS', 'SMTP_FROM']);
     expect(missingSmtpVars({ SMTP_HOST: 'h', SMTP_FROM: 'a@b.in' })).toEqual([]);
+  });
+
+  test('.env.example copied as it is passes validation; empty optional values count as unset', () => {
+    const example = parseDotenv(readFileSync(join(__dirname, '../../../.env.example')));
+    expect(example.ERSS_API_URL).toBe('');
+    const r = envSchema.safeParse(example);
+    expect(r.success ? [] : r.error.issues).toEqual([]);
+    expect(r.success && r.data.ERSS_API_URL).toBeUndefined();
+    // A value that is set is still checked.
+    expect(issues({ ERSS_API_URL: 'not a url' })).toEqual([expect.stringContaining('ERSS_API_URL')]);
   });
 
   test('PHONE_OTP_MODE defaults to console; demo needs an explicit 6-digit DEMO_OTP', () => {

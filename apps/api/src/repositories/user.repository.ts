@@ -12,6 +12,7 @@
  */
 
 import { db } from '@/lib/db';
+import { FIRST_DEMO_PHONE, SEED_USER_ID_PREFIX } from '@/lib/demo-login';
 import { UserModel } from '@/models/user.model';
 import { CreateUserInput, PreferredLanguage, User, UserRow } from '@/types/user.types';
 
@@ -153,6 +154,21 @@ async function updateProfile(id: string, patch: ProfilePatch): Promise<User | nu
   return firstOrNull(result.rows);
 }
 
+/**
+ * The numbers that may use the demo login right now: seeded, active accounts
+ * with the plain "user" role (see lib/demo-login.ts), Ananya's first.
+ */
+async function findDemoPhones(): Promise<string[]> {
+  const result = await db.query<{ phone: string }>(
+    `SELECT phone FROM users
+      WHERE id::text LIKE $1 AND role = 'user' AND phone IS NOT NULL
+        AND is_active AND deleted_at IS NULL
+      ORDER BY (phone = $2) DESC, phone`,
+    [`${SEED_USER_ID_PREFIX}%`, FIRST_DEMO_PHONE],
+  );
+  return result.rows.map((r) => r.phone);
+}
+
 export const userRepository = {
   findByPhone,
   findById,
@@ -161,4 +177,5 @@ export const userRepository = {
   create,
   recordLogin,
   updateProfile,
+  findDemoPhones,
 } as const;

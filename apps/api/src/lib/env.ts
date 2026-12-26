@@ -182,10 +182,7 @@ export const envSchema = z.object({
     .optional(),
 
   // ── ERSS 112 Integration (optional) ──────────────────────────────────────
-  ERSS_API_URL: z
-    .string()
-    .url()
-    .optional(),
+  ERSS_API_URL: emptyAsUnset(z.string().url().optional()),
 
   ERSS_API_KEY: z
     .string()
@@ -223,8 +220,8 @@ export const envSchema = z.object({
 
   // ── Phone login codes ─────────────────────────────────────────────────────
   // console: random code, handed to SMS_PROVIDER (printed in the API terminal)
-  // demo:    no SMS; only the 8 seeded numbers (lib/demo-login.ts) can sign in,
-  //          with the fixed code DEMO_OTP. NEVER on a real deployment.
+  // demo:    no SMS; only seeded accounts with the role "user" (lib/demo-login.ts)
+  //          can sign in, with the fixed code DEMO_OTP. NEVER on a real deployment.
   // sms:     reserved for a real SMS provider; answers NOT_IMPLEMENTED
   PHONE_OTP_MODE: emptyAsUnset(z.enum(['console', 'demo', 'sms']).default('console')),
 
