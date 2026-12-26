@@ -35,6 +35,7 @@ import {
   type Relationship,
 } from '@/lib/users-api';
 import { cssColor } from '@/lib/theme';
+import BackButton from '@/components/ui/BackButton';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import { useAuthStore, type PreferredLanguage, type UserRole } from '@/stores/auth-store';
 import { useQueryClient } from '@tanstack/react-query';
@@ -502,6 +503,7 @@ export default function ProfilePage() {
     }
     return (
       <div className={`${shell} flex flex-col items-center justify-center gap-5 p-6 text-center`}>
+        <div className="absolute left-4 top-4"><BackButton /></div>
         <div className="w-16 h-16 rounded-full bg-accent-600/10 border border-accent-500/20 flex items-center justify-center">
           <svg viewBox="0 0 24 24" fill="none" stroke={cssColor('accent-pale')} strokeWidth="2" className="w-7 h-7" aria-hidden="true">
             <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/>
@@ -522,7 +524,8 @@ export default function ProfilePage() {
 
   return (
     <div className={shell} style={{ paddingBottom: 'calc(var(--nav-h) + var(--fab-room) + 32px)' }}>
-      <header className="flex items-center gap-4 p-4 border-b border-line/[0.06]">
+      <header className="flex items-center gap-3 p-4 border-b border-line/[0.06]">
+        <BackButton compact />
         <div className="w-12 h-12 rounded-full bg-accent-600/20 text-accent-200 text-lg font-semibold
           flex items-center justify-center" aria-hidden="true">
           {user.fullName.charAt(0).toUpperCase()}

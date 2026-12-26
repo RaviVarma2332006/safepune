@@ -17,6 +17,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery }              from '@tanstack/react-query';
 import { apiGet, getApiErrorMessage } from '@/lib/api-client';
+import BackButton from '@/components/ui/BackButton';
 import { useHideMapControls } from '@/hooks/useHideMapControls';
 import { cssColor, fillColor, withAlpha } from '@/lib/theme';
 
@@ -333,20 +334,7 @@ export default function LocationDetailPage() {
     >
       {/* ── Header ─────────────────────────────────────────────────────── */}
       <div className="flex items-center gap-3 p-4 border-b border-line/[0.06] sticky top-0 bg-canvas/95 backdrop-blur-md z-10">
-        <button
-          onClick={() => router.back()}
-          aria-label="Go back"
-          className="w-9 h-9 rounded-xl bg-overlay/[0.05] border border-line/10
-            flex items-center justify-center text-ink-400
-            hover:text-ink transition-colors flex-shrink-0
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-            className="w-4 h-4" aria-hidden="true">
-            <polyline points="15 18 9 12 15 6"/>
-          </svg>
-        </button>
+        <BackButton />
 
         <div className="flex-1 min-w-0">
           <h1 className="text-base font-semibold text-ink truncate">
@@ -399,13 +387,7 @@ export default function LocationDetailPage() {
               {getApiErrorMessage(error)}
             </p>
           </div>
-          <button
-            onClick={() => router.back()}
-            className="px-4 py-2 rounded-xl bg-overlay/[0.05] border border-line/10
-              text-sm text-ink-400 hover:text-ink transition-colors"
-          >
-            Go back
-          </button>
+          <BackButton />
         </div>
       )}
 

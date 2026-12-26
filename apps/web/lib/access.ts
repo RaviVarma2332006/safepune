@@ -27,6 +27,11 @@ const AUTH_GROUP_PAGES = ['/dashboard', '/search', '/routes', '/heatmap', '/loca
 const matches = (pathname: string, prefixes: string[]) =>
   prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
+/** Is this one of the map screens (they share the layout in app/(auth))? */
+export function isMapShellPath(pathname: string): boolean {
+  return matches(pathname, AUTH_GROUP_PAGES);
+}
+
 export function requireAuthEverywhere(): boolean {
   return process.env.NEXT_PUBLIC_REQUIRE_AUTH === 'true';
 }

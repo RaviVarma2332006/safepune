@@ -26,6 +26,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 
 import { isApiError } from '@/lib/api-client';
+import BackButton from '@/components/ui/BackButton';
+import { useGoBack } from '@/hooks/useGoBack';
 import { useHideMapControls } from '@/hooks/useHideMapControls';
 import { usePlaceSearch } from '@/hooks/usePlaceSearch';
 import {
@@ -225,6 +227,7 @@ function PredictionRow({
 
 function SearchPageContent() {
   const router       = useRouter();
+  const goBack       = useGoBack();
   useHideMapControls();
   const searchParams = useSearchParams();
   const initialQuery = searchParams.get('q') ?? '';
@@ -273,9 +276,9 @@ function SearchPageContent() {
         selectPrediction(list[highlightedIdx]);
       }
     } else if (e.key === 'Escape') {
-      router.back();
+      goBack();
     }
-  }, [predictions, highlightedIdx, selectPrediction, router]);
+  }, [predictions, highlightedIdx, selectPrediction, goBack]);
 
   // ─────────────────────────────────────────────────────────────────────────
   // RENDER
@@ -296,21 +299,7 @@ function SearchPageContent() {
       <div className="flex items-center gap-3 px-4 pt-4 pb-3
         border-b border-line/[0.06]">
 
-        {/* Back button */}
-        <button
-          onClick={() => router.back()}
-          aria-label="Go back"
-          className="w-9 h-9 rounded-xl bg-overlay/[0.05] border border-line/10
-            flex items-center justify-center text-ink-400
-            hover:text-ink hover:bg-overlay/10 transition-all flex-shrink-0
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-            className="w-4 h-4" aria-hidden="true">
-            <polyline points="15 18 9 12 15 6"/>
-          </svg>
-        </button>
+        <BackButton compact />
 
         {/* Search input */}
         <div className="flex-1 flex items-center gap-2 h-10 rounded-xl

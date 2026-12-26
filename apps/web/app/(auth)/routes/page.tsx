@@ -25,6 +25,7 @@ import type { ExpressionSpecification, MapLayerMouseEvent } from 'maplibre-gl';
 import LocationAutocomplete, { type ResolvedPlace } from '@/components/forms/LocationAutocomplete';
 import { useMapContext, useOptionalMapContext } from '@/components/map/MapCanvas';
 import { addIconMarker, addLineOverlay, svgUrl, type IconMarker, type LineSpec } from '@/components/map/map-overlays';
+import BackButton from '@/components/ui/BackButton';
 import { useHideMapControls } from '@/hooks/useHideMapControls';
 import { generateCorrelationId, getApiErrorMessage } from '@/lib/api-client';
 import { ROUTE_MODES, getRouteModes, getRouteQueueStatus, isRouteMode, suggestRoutes } from '@/lib/routes-api';
@@ -538,20 +539,7 @@ function RoutesPageContent() {
       <div ref={topRef} className="pointer-events-auto bg-canvas/95 backdrop-blur-md
         border-b border-line/[0.06] shadow-xl">
         <div className="flex items-center gap-3 px-4 pt-4 pb-3">
-          <button
-            onClick={() => router.push('/dashboard')}
-            aria-label="Back to map"
-            className="w-9 h-9 rounded-xl bg-overlay/[0.05] border border-line/10
-              flex items-center justify-center text-ink-400
-              hover:text-ink transition-colors flex-shrink-0
-              focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-              className="w-4 h-4" aria-hidden="true">
-              <polyline points="15 18 9 12 15 6"/>
-            </svg>
-          </button>
+          <BackButton />
           <div className="min-w-0 flex-1">
             <h1 className="text-base font-semibold text-ink">Safe route planner</h1>
             {formOpen || !data ? (

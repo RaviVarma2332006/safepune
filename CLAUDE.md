@@ -20,6 +20,7 @@ Monorepo: npm workspaces + turbo. `apps/api` (Express + TypeScript, PostgreSQL/P
 
 ## Layout of the map shell (`app/(auth)`)
 - Build bottom offsets from `--nav-h` and `--fab-room` (`apps/web/app/globals.css`), not from pixel numbers. Below 768 px the SOS button is in the bottom bar; from 768 px a floating one owns the bottom right corner: map controls stay above it and page content stays out of its column (`md:px-24`). No other control may sit under an SOS button.
+- Every map screen has `components/ui/BackButton.tsx` as the first item of its top row (at least 44 px). `/dashboard` goes to `/`; the others use `useGoBack`: one step back if the previous page is a map screen, otherwise `/dashboard`. On `/sos`, Back must never end or cancel a live alert; in the countdown it is the same as Cancel.
 
 ## Theme (light / dark)
 - Use theme tokens, never hard-coded colours (no hex, no `rgb()` with numbers, no Tailwind palette classes such as `text-gray-500`). Each token has a dark and a light value in `apps/web/app/globals.css` and a Tailwind name in `tailwind.config.js`. In `style` and SVG props use `cssColor` / `withAlpha` from `apps/web/lib/theme.ts`. `npm run check:colors` enforces this.

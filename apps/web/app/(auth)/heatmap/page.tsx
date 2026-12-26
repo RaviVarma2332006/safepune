@@ -24,6 +24,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 
 import { useOptionalMapContext } from '@/components/map/MapCanvas';
+import BackButton from '@/components/ui/BackButton';
 import {
   describeMapsError,
   fetchHeatmap,
@@ -247,6 +248,7 @@ export default function HeatmapPage() {
       <div className="p-3">
         <div className="pointer-events-auto inline-flex flex-col gap-2 max-w-full">
           <div className="flex items-center gap-2">
+            <BackButton variant="floating" />
             <h1 className="text-sm font-semibold text-ink-100 px-1">Crime heatmap</h1>
             {refetching && (
               <span className="w-3.5 h-3.5 rounded-full border-2 border-accent-500/30 border-t-accent-400 animate-spin"

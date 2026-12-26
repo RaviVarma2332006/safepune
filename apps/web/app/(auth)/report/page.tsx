@@ -19,9 +19,10 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import axios from 'axios';
 
+import BackButton from '@/components/ui/BackButton';
 import Toggle from '@/components/ui/Toggle';
 import { useHideMapControls } from '@/hooks/useHideMapControls';
 import { usePlaceSearch, SEARCH_MIN_CHARS } from '@/hooks/usePlaceSearch';
@@ -275,7 +276,6 @@ function LocationPicker({
 // ─────────────────────────────────────────────────────────────────────────────
 
 function ReportPageContent() {
-  const router          = useRouter();
   const searchParams    = useSearchParams();
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const authChecked     = useAuthStore((s) => s.authChecked);
@@ -452,20 +452,7 @@ function ReportPageContent() {
 
       {/* Header */}
       <div className="flex items-center gap-3 p-4 border-b border-line/[0.06]">
-        <button
-          onClick={() => router.back()}
-          aria-label="Go back"
-          className="w-9 h-9 rounded-xl bg-overlay/[0.05] border border-line/10
-            flex items-center justify-center text-ink-400
-            hover:text-ink transition-colors
-            focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-            className="w-4 h-4" aria-hidden="true">
-            <polyline points="15 18 9 12 15 6"/>
-          </svg>
-        </button>
+        <BackButton />
         <div>
           <h1 className="text-base font-semibold text-ink">Report an incident</h1>
           <p className="text-xs text-ink-500">Reports are anonymous by default</p>

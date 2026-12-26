@@ -36,6 +36,7 @@ import { useSosIsActive } from '@/stores/sos-store';
 import { useUser }        from '@/stores/auth-store';
 import HeaderMenu from '@/components/nav/HeaderMenu';
 import RecentReports from '@/components/reports/RecentReports';
+import BackButton from '@/components/ui/BackButton';
 import ThemeToggle from '@/components/ui/ThemeToggle';
 import {
   describeMapsError,
@@ -337,11 +338,12 @@ function UserLocationDot() {
 function TopBar({ onSearchTap }: { onSearchTap: () => void }) {
   const user = useUser();
   return (
-    <div className="pointer-events-auto relative z-10 flex items-center gap-3">
+    <div className="pointer-events-auto relative z-10 flex items-center gap-2 md:gap-3">
+      <BackButton href="/" label="Home" ariaLabel="Back to homepage" variant="floating" compact />
       <button
         onClick={onSearchTap}
         aria-label="Search a location"
-        className="flex-1 flex items-center gap-3 h-12 rounded-2xl
+        className="flex-1 min-w-0 flex items-center gap-3 h-12 rounded-2xl
           bg-surface/95 backdrop-blur-md border border-line/10
           px-4 shadow-xl hover:border-line/20 transition-all
           focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
@@ -352,8 +354,8 @@ function TopBar({ onSearchTap }: { onSearchTap: () => void }) {
           <circle cx="11" cy="11" r="8"/>
           <line x1="21" y1="21" x2="16.65" y2="16.65"/>
         </svg>
-        <span className="text-sm text-ink-500 flex-1 text-left">Search any location…</span>
-        <span className="text-[10px] font-mono text-ink-700 bg-overlay/[0.04]
+        <span className="text-sm text-ink-500 flex-1 min-w-0 truncate text-left">Search any location…</span>
+        <span className="hidden sm:inline text-[10px] font-mono text-ink-700 bg-overlay/[0.04]
           px-2 py-0.5 rounded-md border border-line/[0.06]">Pune</span>
       </button>
 

@@ -71,6 +71,7 @@ import {
   type IconMarker,
   type LineOverlay,
 } from '@/components/map/map-overlays';
+import BackButton from '@/components/ui/BackButton';
 import { useContacts } from '@/hooks/useContacts';
 import { useHideMapControls } from '@/hooks/useHideMapControls';
 import { DETAIL_ZOOM, useMapStore } from '@/stores/map-store';
@@ -914,6 +915,21 @@ export default function SosPage() {
           className="pointer-events-auto absolute inset-0 flex flex-col bg-canvas/90 z-20"
           style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 64px)' }}
         >
+          {/*
+            Back never ends an alert. While one is live it opens the dashboard
+            without a page load, so location updates go on and the banner and the
+            SOS button lead back here. In the countdown it is the same as Cancel.
+            None while sending: leaving then would hide a failed send.
+          */}
+          {status !== 'triggering' && (
+            <div className="flex items-center gap-3 px-4 py-2.5 border-b border-line/[0.06]">
+              {isActive ? <BackButton href="/dashboard" />
+                : countdown !== null ? <BackButton onClick={() => setCountdown(null)} />
+                : <BackButton />}
+              <h1 className="text-base font-semibold text-ink">Emergency SOS</h1>
+            </div>
+          )}
+
           {/* Status bar */}
           {status !== 'idle' && status !== 'error' && (
             <StatusBar
@@ -1139,19 +1155,10 @@ export default function SosPage() {
             </div>
           )}
 
-          {/* Idle — back button */}
-          {(status === 'idle' || status === 'error') && countdown === null && (
+          {/* The alert was not sent (outside Pune, no location, offline): a clear way out */}
+          {status === 'error' && (
             <div className="px-4 py-4 border-t border-line/[0.06]">
-              <button
-                onClick={() => router.back()}
-                className="w-full h-11 rounded-xl text-sm font-medium
-                  bg-overlay/[0.04] border border-line/10 text-ink-500
-                  hover:bg-overlay/[0.07] transition-all
-                  focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500"
-                aria-label="Go back to dashboard"
-              >
-                Back to map
-              </button>
+              <BackButton href="/dashboard" label="Back to map" variant="wide" />
             </div>
           )}
         </div>
