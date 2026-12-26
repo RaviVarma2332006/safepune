@@ -445,7 +445,7 @@ All REST routes require a session (`authenticate`); bodies and responses are sna
 
 **Notifications.** After the response is sent (`setImmediate`), each emergency contact with `notify_on_sos` (by `priority_order`, max 5) gets an SMS via `sns.sendSms`: user's name, `https://www.google.com/maps?q=lat,lng`, nearest police station name, distance and phone. Each send has a 10 s timeout; results are appended to `contacts_notified` and broadcast. A short follow-up SMS goes out on resolve ("marked themselves safe") and cancel ("false alarm"). A failed or slow SMS never fails or delays the request. Push (FCM) is not implemented.
 
-**Socket.io** at the API origin (`NEXT_PUBLIC_API_URL` without `/api`), path `/socket.io/`, CORS = `CORS_ORIGINS` with credentials. Handshake: `access_token` cookie (browser: `withCredentials: true`), or `auth: {token}` for tools. Room `sos:{alertId}`: only the owner and admin roles may join.
+**Socket.io** at the API origin (`NEXT_PUBLIC_API_URL` without `/api`), path `/socket.io/`, CORS = `CORS_ORIGINS` with credentials (plus private network addresses in development with `ALLOW_LAN_ORIGINS=true`, `lib/origins.ts`). Handshake: `access_token` cookie (browser: `withCredentials: true`), or `auth: {token}` for tools. Room `sos:{alertId}`: only the owner and admin roles may join.
 
 | Event | Direction | Payload (camelCase) |
 |---|---|---|

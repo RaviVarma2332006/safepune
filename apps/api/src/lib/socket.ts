@@ -8,7 +8,7 @@
  *   `auth: { token }` instead. Missing/invalid tokens are rejected with a
  *   connect_error whose message is the error code and `data` is
  *   `{ code, message }`.
- * CORS: env.CORS_ORIGINS with credentials, same list as the REST API.
+ * CORS: lib/origins.ts with credentials, same rule as the REST API.
  * ROOMS: `sos:{alertId}`. Only the alert's owner or admin roles
  *   (city_admin, moderator, super_admin) may join.
  *
@@ -35,6 +35,7 @@ import { env } from '@/lib/env';
 import { ApiError } from '@/lib/errors';
 import { jwt, AuthTokenError } from '@/lib/jwt';
 import { sosLogger } from '@/lib/logger';
+import { corsOrigin } from '@/lib/origins';
 import { redis } from '@/lib/redis';
 import { isAccessTokenRevoked } from '@/lib/token-denylist';
 import { setBroadcastServer, sosRoom } from '@/lib/sos-broadcast';
@@ -213,7 +214,7 @@ async function attachRedisAdapter(server: SocketIOServer): Promise<void> {
 export async function initSocketServer(httpServer: HttpServer): Promise<SocketIOServer> {
   if (io) return io;
   io = new SocketIOServer(httpServer, {
-    cors: { origin: [...env.CORS_ORIGINS], credentials: true },
+    cors: { origin: corsOrigin, credentials: true },
     pingInterval: 25_000,
     pingTimeout:  20_000,
   });

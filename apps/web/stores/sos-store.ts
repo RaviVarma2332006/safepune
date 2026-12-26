@@ -34,6 +34,7 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { io, type Socket } from 'socket.io-client';
 
+import { apiBaseUrl } from '@/lib/api-base';
 import { camelizeKeys } from '@/lib/case';
 import type {
   SosAlert,
@@ -66,11 +67,11 @@ const MAX_TRAIL_LENGTH = 500;
 const GEO_TIMEOUT_MS = 15_000;
 
 /**
- * Socket.io server: the API origin. NEXT_PUBLIC_API_URL is the REST base
+ * Socket.io server: the API origin. apiBaseUrl() is the REST base
  * (e.g. http://localhost:5000/api); the socket lives at its origin, path /socket.io/.
  */
 function socketUrl(): string {
-  const api = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+  const api = apiBaseUrl();
   try {
     return new URL(api).origin;
   } catch {

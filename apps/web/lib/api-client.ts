@@ -7,14 +7,15 @@
  * between the Next.js frontend and the SafePune Express API.
  *
  * WHAT THIS FILE DOES:
- *   1. Creates an Axios instance pointed at NEXT_PUBLIC_API_URL
+ *   1. Creates an Axios instance pointed at apiBaseUrl() (NEXT_PUBLIC_API_URL, or the
+ *      page's own host when it was opened over the LAN)
  *   2. Request interceptor: attaches X-Correlation-ID, and converts plain-object
  *      bodies and query params camelCase → snake_case (lib/case.ts)
  *   3. Response interceptor:
  *        a. Converts the `data` payload snake_case → camelCase (envelope keys
  *           and the `error` object are left as sent)
  *        b. On 401 (non-auth endpoint, session hint present) calls
- *           POST {NEXT_PUBLIC_API_URL}/v1/auth/refresh directly — one shared
+ *           POST {API_ROOT}/auth/refresh directly — one shared
  *           in-flight promise for all concurrent 401s — and replays the
  *           request once
  *        c. If refresh fails: clears the auth store, and redirects to /login
@@ -59,6 +60,7 @@ import axios, {
 } from 'axios';
 
 import { loginUrl } from '@/lib/access';
+import { apiBaseUrl } from '@/lib/api-base';
 import { camelizeKeys, isConvertible, snakeizeKeys } from '@/lib/case';
 import {
   clearSessionHint,
@@ -127,10 +129,8 @@ export function generateCorrelationId(): string {
 // SECTION 3 — BASE URL + SHARED REFRESH (one in-flight refresh at a time)
 // ─────────────────────────────────────────────────────────────────────────────
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5000/api';
-
 /** Versioned API root, e.g. http://localhost:5000/api/v1 */
-const API_ROOT = `${BASE_URL}/v1`;
+const API_ROOT = `${apiBaseUrl()}/v1`;
 
 /**
  * In-flight refresh promise. Every 401 that arrives while a refresh is

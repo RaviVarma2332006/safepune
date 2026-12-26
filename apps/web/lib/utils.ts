@@ -25,6 +25,8 @@
  *  13. URL helpers                 — buildApiUrl, buildShareUrl
  */
 
+import { apiBaseUrl } from '@/lib/api-base';
+
 // Lightweight inline substitute for the `c                                                                         lsx` package to avoid a
 // hard dependency in environments where it's not available.
 // This supports strings, numbers, arrays, and objects (truthy keys).
@@ -784,7 +786,7 @@ export function safeJsonStringify(
 
 /**
  * Build an absolute URL to a SafePune API endpoint.
- * Uses NEXT_PUBLIC_API_URL if available, otherwise falls back to localhost.
+ * The host comes from lib/api-base.ts.
  *
  * @example
  * buildApiUrl('/scores', { location_id: 'abc-123', hour: 14 })
@@ -794,13 +796,7 @@ export function buildApiUrl(
   path:   string,
   params?: Record<string, string | number | boolean | null | undefined>,
 ): string {
-  const base = (
-    typeof process !== 'undefined'
-      ? process.env.NEXT_PUBLIC_API_URL
-      : undefined
-  ) ?? 'http://localhost:5000/api';
-
-  const url = new URL(`${base}/v1${path}`);
+  const url = new URL(`${apiBaseUrl()}/v1${path}`);
 
   if (params) {
     Object.entries(params).forEach(([k, v]) => {
